@@ -1,44 +1,413 @@
-import { test, describe } from 'node:test';
+import { test, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import * as productModel from '../src/models/product.js';
+import {
+  createProduct,
+  findAll,
+  findById,
+  findBySku,
+  updateProduct,
+  deleteProduct,
+  restoreProduct,
+  clearAll
+} from '../src/models/product.js';
 
-describe('productModel.delete()', () => {
-  test('archives the product (soft delete)', () => {
-    const p = productModel.create({
-      name: 'Test Product', sku: 'TP-001',
-      category: 'other', price: 9.99, stock: 10
+beforeEach(() => {
+  clearAll();
+});
+
+describe('createProduct', () => {
+  test('returns a product with all required fields including a uuid id', () => {
+    const product = createProduct({
+      name: 'Test Product',
+      sku: 'TEST-001',
+      description: 'A test product',
+      category: 'electronics',
+      price: 99.99,
+      stock: 10
     });
 
-    const deleted = productModel.delete(p.id);
-    assert.ok(deleted.archivedAt !== null, 'archivedAt should be set');
-    assert.ok(deleted.archivedAt instanceof Date, 'archivedAt should be a Date');
-
-    const fetched = productModel.findById(p.id);
-    assert.ok(fetched.archivedAt !== null, 'fetched product should have archivedAt set');
-
-    const all = productModel.findAll({});
-    assert.strictEqual(all.length, 0, 'findAll should exclude archived products');
+    assert.ok(product.id);
+    assert.match(product.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    assert.equal(product.name, 'Test Product');
+    assert.equal(product.sku, 'TEST-001');
+    assert.equal(product.description, 'A test product');
+    assert.equal(product.category, 'electronics');
+    assert.equal(product.price, 99.99);
+    assert.equal(product.stock, 10);
+    assert.ok(product.createdAt instanceof Date);
   });
 
-  test('restore() clears archivedAt and makes product visible again', () => {
-    const p = productModel.create({
-      name: 'Test Product 2', sku: 'TP-002',
-      category: 'other', price: 19.99, stock: 5
+  test('sets status to "active" and archivedAt to null by default', () => {
+    const product = createProduct({
+      name: 'Test Product',
+      sku: 'TEST-002'
     });
 
-    productModel.delete(p.id);
-    const archived = productModel.findById(p.id);
-    assert.ok(archived.archivedAt !== null, 'should be archived after delete');
+    assert.equal(product.status, 'active');
+    assert.equal(product.archivedAt, null);
+  });
 
-    const restored = productModel.restore(p.id);
-    assert.strictEqual(restored.archivedAt, null, 'restore should set archivedAt to null');
+  test('throws if name is missing', () => {
+    assert.throws(
+      () => createProduct({ sku: 'TEST-003' }),
+      /name is required/
+    );
+  });
 
-    const fetched = productModel.findById(p.id);
-    assert.strictEqual(fetched.archivedAt, null, 'fetched product should have archivedAt null');
-    assert.strictEqual(fetched.id, p.id, 'restored product should have same id');
+  test('throws if name is empty string', () => {
+    assert.throws(
+      () => createProduct({ name: '   ', sku: 'TEST-004' }),
+      /name is required/
+    );
+  });
 
-    const all = productModel.findAll({});
-    assert.strictEqual(all.length, 1, 'findAll should include restored product');
-    assert.strictEqual(all[0].id, p.id);
+  test('throws if sku is missing', () => {
+    assert.throws(
+      () => createProduct({ name: 'Test Product' }),
+      /sku is required/
+    );
+  });
+
+  test('throws if sku is empty string', () => {
+    assert.throws(
+      () => createProduct({ name: 'Test Product', sku: '   ' }),
+      /sku is required/
+    );
+  });
+
+  test('throws if price is zero', () => {
+    assert.throws(
+      () => createProduct({ name: 'Test Product', sku: 'TEST-005', price: 0 }),
+      /price must be a positive number/
+    );
+  });
+
+  test('throws if price is negative', () => {
+    assert.throws(
+      () => createProduct({ name: 'Test Product', sku: 'TEST-006', price: -10 }),
+      /price must be a positive number/
+    );
+  });
+
+  test('throws if a product with the same sku already exists', () => {
+    createProduct({ name: 'Product 1', sku: 'DUPLICATE-SKU' });
+    assert.throws(
+      () => createProduct({ name: 'Product 2', sku: 'DUPLICATE-SKU' }),
+      /sku must be unique/
+    );
+  });
+
+  test('accepts stock = 0 (out of stock is valid)', () => {
+    const product = createProduct({ name: 'Test', sku: 'STOCK-0', stock: 0, price: 10 });
+    assert.equal(product.stock, 0);
+  });
+
+  test('throws if price is zero', () => {
+    assert.throws(
+      () => createProduct({ name: 'Test Product', sku: 'TEST-005', price: 0 }),
+      /price must be a positive number/
+    );
+  });
+});
+
+describe('findAll', () => {
+  test('returns all non-archived products', () => {
+    createProduct({ name: 'Product 1', sku: 'SKU-1' });
+    createProduct({ name: 'Product 2', sku: 'SKU-2' });
+    createProduct({ name: 'Product 3', sku: 'SKU-3' });
+
+    const products = findAll({});
+    assert.equal(products.length, 3);
+  });
+
+  test('returns empty array when the store is empty', () => {
+    const products = findAll({});
+    assert.deepEqual(products, []);
+  });
+
+  test('returns only products matching the category', () => {
+    createProduct({ name: 'Electronics 1', sku: 'E-1', category: 'electronics' });
+    createProduct({ name: 'Clothing 1', sku: 'C-1', category: 'clothing' });
+    createProduct({ name: 'Electronics 2', sku: 'E-2', category: 'electronics' });
+
+    const electronics = findAll({ category: 'electronics' });
+    assert.equal(electronics.length, 2);
+    assert.ok(electronics.every(p => p.category === 'electronics'));
+  });
+
+  test('returns products with price within the range (inclusive)', () => {
+    createProduct({ name: 'Cheap', sku: 'P-1', price: 10 });
+    createProduct({ name: 'Mid', sku: 'P-2', price: 50 });
+    createProduct({ name: 'Expensive', sku: 'P-3', price: 100 });
+
+    const midRange = findAll({ minPrice: 20, maxPrice: 80 });
+    assert.equal(midRange.length, 1);
+    assert.equal(midRange[0].name, 'Mid');
+  });
+
+  test('returns products with price >= minPrice', () => {
+    createProduct({ name: 'Cheap', sku: 'P-1', price: 10 });
+    createProduct({ name: 'Expensive', sku: 'P-2', price: 100 });
+
+    const results = findAll({ minPrice: 50 });
+    assert.equal(results.length, 1);
+    assert.equal(results[0].name, 'Expensive');
+  });
+
+  test('returns products with price <= maxPrice', () => {
+    createProduct({ name: 'Cheap', sku: 'P-1', price: 10 });
+    createProduct({ name: 'Expensive', sku: 'P-2', price: 100 });
+
+    const results = findAll({ maxPrice: 50 });
+    assert.equal(results.length, 1);
+    assert.equal(results[0].name, 'Cheap');
+  });
+
+  test('returns only products with stock > 0 when inStock is true', () => {
+    createProduct({ name: 'In Stock', sku: 'IS-1', stock: 5 });
+    createProduct({ name: 'Out of Stock', sku: 'OS-1', stock: 0 });
+    createProduct({ name: 'Also In Stock', sku: 'IS-2', stock: 10 });
+
+    const inStock = findAll({ inStock: true });
+    assert.equal(inStock.length, 2);
+    assert.ok(inStock.every(p => p.stock > 0));
+  });
+
+  test('returns products whose name or description contains the search term', () => {
+    createProduct({ name: 'Wireless Headphones', sku: 'WH-1', description: 'Great sound' });
+    createProduct({ name: 'Wired Keyboard', sku: 'WK-1', description: 'Mechanical switches' });
+    createProduct({ name: 'Mouse Pad', sku: 'MP-1', description: 'Wireless charging surface' });
+
+    const results = findAll({ search: 'wireless' });
+    assert.equal(results.length, 2);
+    assert.ok(results.some(p => p.name.toLowerCase().includes('wireless')));
+    assert.ok(results.some(p => p.description.toLowerCase().includes('wireless')));
+  });
+
+  test('search is case-insensitive', () => {
+    createProduct({ name: 'Wireless Headphones', sku: 'WH-1' });
+
+    const results = findAll({ search: 'WIRELESS' });
+    assert.equal(results.length, 1);
+  });
+});
+
+describe('findById', () => {
+  test('returns the correct product', () => {
+    const created = createProduct({ name: 'Test Product', sku: 'TP-1' });
+    const found = findById(created.id);
+
+    assert.ok(found);
+    assert.equal(found.id, created.id);
+    assert.equal(found.name, 'Test Product');
+  });
+
+  test('returns null for unknown id', () => {
+    const found = findById('00000000-0000-4000-8000-000000000000');
+    assert.equal(found, null);
+  });
+
+  test('returns null for an archived product id', () => {
+    const created = createProduct({ name: 'Test Product', sku: 'TP-2' });
+    deleteProduct(created.id);
+    const found = findById(created.id);
+    assert.equal(found, null);
+  });
+});
+
+describe('findBySku', () => {
+  test('returns the correct product', () => {
+    createProduct({ name: 'Test Product', sku: 'UNIQUE-SKU' });
+    const found = findBySku('UNIQUE-SKU');
+
+    assert.ok(found);
+    assert.equal(found.sku, 'UNIQUE-SKU');
+    assert.equal(found.name, 'Test Product');
+  });
+
+  test('returns null for unknown sku', () => {
+    const found = findBySku('NONEXISTENT-SKU');
+    assert.equal(found, null);
+  });
+
+  test('returns null for an archived product sku', () => {
+    createProduct({ name: 'Test Product', sku: 'ARCHIVED-SKU' });
+    const product = findBySku('ARCHIVED-SKU');
+    deleteProduct(product.id);
+    const found = findBySku('ARCHIVED-SKU');
+    assert.equal(found, null);
+  });
+});
+
+describe('updateProduct', () => {
+  test('updates only the provided fields', () => {
+    const created = createProduct({
+      name: 'Original',
+      sku: 'ORIG-SKU',
+      description: 'Original desc',
+      category: 'electronics',
+      price: 100,
+      stock: 5,
+      status: 'active'
+    });
+
+    const updated = updateProduct(created.id, {
+      name: 'Updated',
+      price: 150
+    });
+
+    assert.equal(updated.id, created.id);
+    assert.equal(updated.name, 'Updated');
+    assert.equal(updated.sku, 'ORIG-SKU');
+    assert.equal(updated.description, 'Original desc');
+    assert.equal(updated.category, 'electronics');
+    assert.equal(updated.price, 150);
+    assert.equal(updated.stock, 5);
+    assert.equal(updated.status, 'active');
+    assert.equal(updated.createdAt.getTime(), created.createdAt.getTime());
+  });
+
+  test('does not allow overwriting id', () => {
+    const created = createProduct({ name: 'Test', sku: 'SKU-1' });
+    const fakeId = '00000000-0000-4000-8000-000000000000';
+
+    const updated = updateProduct(created.id, { id: fakeId });
+    assert.equal(updated.id, created.id);
+    assert.notEqual(updated.id, fakeId);
+  });
+
+  test('does not allow overwriting createdAt', () => {
+    const created = createProduct({ name: 'Test', sku: 'SKU-2' });
+    const newDate = new Date('2020-01-01');
+
+    const updated = updateProduct(created.id, { createdAt: newDate });
+    assert.equal(updated.createdAt.getTime(), created.createdAt.getTime());
+    assert.notEqual(updated.createdAt.getTime(), newDate.getTime());
+  });
+
+  test('updates sku and maintains sku index', () => {
+    const created = createProduct({ name: 'Test', sku: 'OLD-SKU' });
+    const updated = updateProduct(created.id, { sku: 'NEW-SKU' });
+
+    assert.equal(updated.sku, 'NEW-SKU');
+    assert.equal(findBySku('NEW-SKU'), updated);
+    assert.equal(findBySku('OLD-SKU'), null);
+  });
+
+  test('throws if new sku already exists', () => {
+    createProduct({ name: 'Product 1', sku: 'SKU-A' });
+    const product2 = createProduct({ name: 'Product 2', sku: 'SKU-B' });
+
+    assert.throws(
+      () => updateProduct(product2.id, { sku: 'SKU-A' }),
+      /sku must be unique/
+    );
+  });
+
+  test('returns null for unknown id', () => {
+    const updated = updateProduct('00000000-0000-4000-8000-000000000000', { name: 'Test' });
+    assert.equal(updated, null);
+  });
+
+  test('returns null for archived product id', () => {
+    const created = createProduct({ name: 'Test', sku: 'SKU-3' });
+    deleteProduct(created.id);
+    const updated = updateProduct(created.id, { name: 'Test' });
+    assert.equal(updated, null);
+  });
+
+  test('ignores unknown fields in update patch', () => {
+    const created = createProduct({ name: 'Original', sku: 'ORIG-SKU' });
+    const updated = updateProduct(created.id, { name: 'Updated', unknownField: 'ignored', another: 123 });
+
+    assert.equal(updated.name, 'Updated');
+    assert.ok(!('unknownField' in updated));
+    assert.ok(!('another' in updated));
+  });
+});
+
+describe('Concurrency', () => {
+  test('Two concurrent creates with same SKU -- only one succeeds', () => {
+    // Simulate concurrent creates by calling createProduct twice rapidly
+    // Since JS is single-threaded, we can't truly test concurrency,
+    // but we can verify the uniqueness constraint works
+    const product1 = createProduct({ name: 'Product 1', sku: 'CONCURRENT-SKU', price: 10 });
+    assert.ok(product1);
+
+    assert.throws(
+      () => createProduct({ name: 'Product 2', sku: 'CONCURRENT-SKU', price: 20 }),
+      /sku must be unique/
+    );
+  });
+});
+
+describe('deleteProduct', () => {
+  test('sets archivedAt (soft archive, record is kept)', () => {
+    const created = createProduct({ name: 'Test', sku: 'DEL-1' });
+    const result = deleteProduct(created.id);
+
+    assert.equal(result, true);
+    const product = findById(created.id);
+    assert.equal(product, null);
+    const rawProduct = created;
+    assert.ok(rawProduct.archivedAt instanceof Date);
+  });
+
+  test('archived product excluded from findAll', () => {
+    createProduct({ name: 'Active', sku: 'ACT-1' });
+    const toArchive = createProduct({ name: 'To Archive', sku: 'ARC-1' });
+    deleteProduct(toArchive.id);
+
+    const all = findAll({});
+    assert.equal(all.length, 1);
+    assert.equal(all[0].sku, 'ACT-1');
+  });
+
+  test('returns false for unknown id', () => {
+    const result = deleteProduct('00000000-0000-4000-8000-000000000000');
+    assert.equal(result, false);
+  });
+
+  test('returns false for already archived product', () => {
+    const created = createProduct({ name: 'Test', sku: 'DEL-2' });
+    deleteProduct(created.id);
+    const result = deleteProduct(created.id);
+    assert.equal(result, false);
+  });
+});
+
+describe('restoreProduct', () => {
+  test('clears archivedAt', () => {
+    const created = createProduct({ name: 'Test', sku: 'RES-1' });
+    deleteProduct(created.id);
+    const restored = restoreProduct(created.id);
+
+    assert.ok(restored);
+    assert.equal(restored.archivedAt, null);
+  });
+
+  test('restored product reappears in findAll', () => {
+    createProduct({ name: 'Active', sku: 'ACT-2' });
+    const toArchive = createProduct({ name: 'Archived', sku: 'ARC-2' });
+    deleteProduct(toArchive.id);
+
+    let all = findAll({});
+    assert.equal(all.length, 1);
+
+    restoreProduct(toArchive.id);
+
+    all = findAll({});
+    assert.equal(all.length, 2);
+  });
+
+  test('returns null for unknown id', () => {
+    const restored = restoreProduct('00000000-0000-4000-8000-000000000000');
+    assert.equal(restored, null);
+  });
+
+  test('returns null for non-archived product', () => {
+    const created = createProduct({ name: 'Test', sku: 'RES-2' });
+    const restored = restoreProduct(created.id);
+    assert.equal(restored, null);
   });
 });
