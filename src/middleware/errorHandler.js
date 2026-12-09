@@ -13,6 +13,14 @@ export function errorHandler(err, req, res, next) {
     return res.status(400).json(createResponse(false, null, err.message));
   }
 
+  const message = err && err.message ? err.message : '';
+  if (message.includes('sku must be unique')) {
+    return res.status(409).json(createResponse(false, null, message));
+  }
+  if (message.includes('required') || message.includes('must be')) {
+    return res.status(400).json(createResponse(false, null, message));
+  }
+
   res.status(500).json(createResponse(false, null, 'Internal server error'));
 }
 
