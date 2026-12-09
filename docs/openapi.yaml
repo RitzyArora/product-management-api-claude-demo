@@ -1,0 +1,537 @@
+openapi: 3.1.0
+info:
+  title: Product Management API
+  version: 1.0.0
+  description: |
+    A RESTful API for managing a product catalogue with full CRUD operations,
+    soft-archive/restore, advanced filtering, and search capabilities.
+  contact:
+    name: API Support
+    email: support@example.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:3000
+    description: Development server
+
+tags:
+  - name: Products
+    description: Product catalogue management
+
+paths:
+  /products:
+    get:
+      tags: [Products]
+      summary: List products with optional filters
+      description: |
+        Returns all non-archived products. Supports filtering by category, status,
+        price range, stock availability, and full-text search on name/description.
+      operationId: getProducts
+      parameters:
+        - $ref: '#/components/parameters/CategoryFilter'
+        - $ref: '#/components/parameters/StatusFilter'
+        - $ref: '#/components/parameters/MinPriceFilter'
+        - $ref: '#/components/parameters/MaxPriceFilter'
+        - $ref: '#/components/parameters/InStockFilter'
+        - $ref: '#/components/parameters/SearchFilter'
+      responses:
+        '200':
+          description: Successful response with array of products
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductsResponse'
+        '400':
+          description: Invalid query parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    post:
+      tags: [Products]
+      summary: Create a new product
+      description: |
+        Creates a new product with the provided data. SKU must be globally unique.
+        Price must be positive with at most 2 decimal places. Stock must be a non-negative integer.
+      operationId: createProduct
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductInput'
+      responses:
+        '201':
+          description: Product created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          description: Validation failed (missing required fields, invalid values)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: SKU already exists (conflict)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /products/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      tags: [Products]
+      summary: Get a single product by UUID
+      description: Returns the product if found and not archived.
+      operationId: getProductById
+      responses:
+        '200':
+          description: Product found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '404':
+          description: Product not found or archived
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    patch:
+      tags: [Products]
+      summary: Update an existing product
+      description: |
+        Partially updates a product. Only provided fields are modified.
+        Immutable fields (id, createdAt, archivedAt) cannot be changed.
+        If SKU is changed, it must be unique.
+      operationId: updateProduct
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductPatch'
+      responses:
+        '200':
+          description: Product updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          description: Validation failed (invalid field values)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Product not found or archived
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: New SKU conflicts with existing product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    delete:
+      tags: [Products]
+      summary: Soft-archive a product
+      description: |
+        Archives a product by setting the `archivedAt` timestamp.
+        The record is retained but excluded from all queries.
+        Can be restored later via the restore endpoint.
+      operationId: deleteProduct
+      responses:
+        '200':
+          description: Product archived successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveResponse'
+        '404':
+          description: Product not found or already archived
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /products/{id}/restore:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    delete:
+      tags: [Products]
+      summary: Restore an archived product
+      description: |
+        Restores a previously archived product by clearing the `archivedAt` timestamp.
+        The product becomes visible again in all queries.
+      operationId: restoreProduct
+      responses:
+        '200':
+          description: Product restored successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '404':
+          description: Product not found or not archived
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  parameters:
+    ProductId:
+      name: id
+      in: path
+      required: true
+      description: Product UUID (v4)
+      schema:
+        type: string
+        format: uuid
+        pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+      example: '550e8400-e29b-41d4-a716-446655440000'
+
+    CategoryFilter:
+      name: category
+      in: query
+      description: Filter by product category
+      schema:
+        type: string
+        enum: [electronics, clothing, food, books, other]
+      example: electronics
+
+    StatusFilter:
+      name: status
+      in: query
+      description: Filter by product status
+      schema:
+        type: string
+        enum: [active, inactive, discontinued]
+      example: active
+
+    MinPriceFilter:
+      name: minPrice
+      in: query
+      description: Minimum price (inclusive)
+      schema:
+        type: number
+        format: float
+        minimum: 0
+      example: 10
+
+    MaxPriceFilter:
+      name: maxPrice
+      in: query
+      description: Maximum price (inclusive)
+      schema:
+        type: number
+        format: float
+        minimum: 0
+      example: 100
+
+    InStockFilter:
+      name: inStock
+      in: query
+      description: If true, only return products with stock > 0
+      schema:
+        type: string
+        enum: ['true', 'false']
+      example: 'true'
+
+    SearchFilter:
+      name: search
+      in: query
+      description: Case-insensitive substring match on name or description
+      schema:
+        type: string
+      example: wireless
+
+  schemas:
+    # Base envelope for all API responses
+    ApiEnvelope:
+      type: object
+      required: [success, data, error]
+      properties:
+        success:
+          type: boolean
+          description: Indicates if the request succeeded
+        data:
+          description: Response payload (object, array, or null)
+          nullable: true
+        error:
+          type: string
+          description: Error message if success is false
+          nullable: true
+
+    # Error response (success: false)
+    ErrorResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiEnvelope'
+        - type: object
+          required: [success, error]
+          properties:
+            success:
+              type: boolean
+              const: false
+            data:
+              type: 'null'
+              const: null
+            error:
+              type: string
+              minLength: 1
+
+    # Full product object as stored
+    Product:
+      type: object
+      required: [id, name, sku, category, price, stock, status, createdAt, archivedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Unique identifier (v4 UUID)
+          example: '550e8400-e29b-41d4-a716-446655440000'
+        name:
+          type: string
+          description: Product name (non-empty, trimmed)
+          minLength: 1
+          example: 'Wireless Headphones'
+        sku:
+          type: string
+          description: Stock keeping unit (unique, non-empty, trimmed)
+          minLength: 1
+          example: 'WH-001'
+        description:
+          type: string
+          description: Product description (trimmed, may be empty)
+          maxLength: 2000
+          example: 'Premium noise-cancelling headphones'
+        category:
+          type: string
+          enum: [electronics, clothing, food, books, other]
+          description: Product category
+          example: electronics
+        price:
+          type: number
+          format: float
+          description: Product price (positive, max 2 decimal places)
+          minimum: 0.01
+          multipleOf: 0.01
+          example: 299.99
+        stock:
+          type: integer
+          description: Stock quantity (non-negative)
+          minimum: 0
+          example: 50
+        status:
+          type: string
+          enum: [active, inactive, discontinued]
+          description: Product status
+          example: active
+        createdAt:
+          type: string
+          format: date-time
+          description: Creation timestamp (ISO 8601)
+          example: '2024-01-15T10:30:00.000Z'
+        archivedAt:
+          type: string
+          format: date-time
+          description: Archive timestamp; null when product is active
+          nullable: true
+          example: null
+
+    # Input for POST /products (create)
+    ProductInput:
+      type: object
+      required: [name, sku]
+      properties:
+        name:
+          type: string
+          description: Product name (required, non-empty, trimmed)
+          minLength: 1
+          maxLength: 255
+          example: 'Wireless Headphones'
+        sku:
+          type: string
+          description: Unique SKU (required, non-empty, trimmed)
+          minLength: 1
+          maxLength: 100
+          example: 'WH-001'
+        description:
+          type: string
+          description: Product description (trimmed)
+          maxLength: 2000
+          example: 'Premium noise-cancelling headphones'
+        category:
+          type: string
+          enum: [electronics, clothing, food, books, other]
+          description: Product category (defaults to 'other')
+          default: other
+          example: electronics
+        price:
+          type: number
+          format: float
+          description: Product price (positive, max 2 decimal places; validation only when explicitly provided, defaults to 0)
+          minimum: 0.01
+          multipleOf: 0.01
+          default: 0
+          example: 299.99
+        stock:
+          type: integer
+          description: Initial stock (non-negative integer, defaults to 0)
+          minimum: 0
+          default: 0
+          example: 50
+        status:
+          type: string
+          enum: [active, inactive, discontinued]
+          description: Product status (defaults to 'active')
+          default: active
+          example: active
+
+    # Input for PATCH /products/:id (update) - all fields optional
+    ProductPatch:
+      type: object
+      properties:
+        name:
+          type: string
+          description: New product name (non-empty, trimmed)
+          minLength: 1
+          maxLength: 255
+          example: 'Updated Product Name'
+        sku:
+          type: string
+          description: New SKU (must be unique if changed, non-empty, trimmed)
+          minLength: 1
+          maxLength: 100
+          example: 'NEW-SKU'
+        description:
+          type: string
+          description: New description (trimmed)
+          maxLength: 2000
+          example: 'Updated description'
+        category:
+          type: string
+          enum: [electronics, clothing, food, books, other]
+          description: New category
+          example: clothing
+        price:
+          type: number
+          format: float
+          description: New price (positive, max 2 decimal places)
+          minimum: 0.01
+          multipleOf: 0.01
+          example: 199.99
+        stock:
+          type: integer
+          description: New stock quantity (non-negative)
+          minimum: 0
+          example: 25
+        status:
+          type: string
+          enum: [active, inactive, discontinued]
+          description: New status
+          example: inactive
+
+    # Success response with product data
+    ProductResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiEnvelope'
+        - type: object
+          required: [success, data]
+          properties:
+            success:
+              type: boolean
+              const: true
+            data:
+              $ref: '#/components/schemas/Product'
+            error:
+              type: 'null'
+              const: null
+
+    # Success response with product array
+    ProductsResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiEnvelope'
+        - type: object
+          required: [success, data]
+          properties:
+            success:
+              type: boolean
+              const: true
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Product'
+            error:
+              type: 'null'
+              const: null
+
+    # Archive success response
+    ArchiveResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiEnvelope'
+        - type: object
+          required: [success, data]
+          properties:
+            success:
+              type: boolean
+              const: true
+            data:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: string
+                  example: 'Product archived successfully'
+            error:
+              type: 'null'
+              const: null
