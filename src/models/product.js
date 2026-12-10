@@ -293,3 +293,4 @@ export {
   VALID_CATEGORIES,
   VALID_STATUSES
 };
+//End of product file
