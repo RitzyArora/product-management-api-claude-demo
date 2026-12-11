@@ -1,5 +1,5 @@
 # Product Management API — Claude Instructions
-## Project overviewREST API for an internal product catalogue. Built with Express.js, Node.js v20,
+## Project overviewREST API for an internal product catalogue. Built with Express.js, Node.js v24,
 and ES Modules (import/export). In-memory storage only — no database.
 ## Build and run commands
 - Install: npm install
@@ -57,7 +57,7 @@ feature/<desc> or fix/<desc>
 - Merge strategy: --no-ff to preserve branch history
 - Never push directly to main
 ## Testing conventions
-- Framework: node:test + node:assert/strict (Node.js v20 built-in)
+- Framework: node:test + node:assert/strict (Node.js v24 built-in)
 - HTTP tests: supertest against src/app.js (not src/index.js)
 - Reset store with productModel.clearAll() in beforeEach
 - Coverage target: > 85% for files in src/
