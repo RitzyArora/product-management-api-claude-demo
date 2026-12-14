@@ -8,7 +8,11 @@ import {
   updateProduct,
   deleteProduct,
   restoreProduct,
-  clearAll
+  clearAll,
+  productsById,
+  productsBySku,
+  productsByCategory,
+  productsByStatus
 } from '../src/models/product.js';
 
 beforeEach(() => {
@@ -189,6 +193,62 @@ describe('findAll', () => {
 
     const results = findAll({ search: 'WIRELESS' });
     assert.equal(results.length, 1);
+  });
+
+  test('returns only products matching the status', () => {
+    createProduct({ name: 'Active 1', sku: 'A-1', status: 'active' });
+    createProduct({ name: 'Inactive 1', sku: 'I-1', status: 'inactive' });
+    createProduct({ name: 'Active 2', sku: 'A-2', status: 'active' });
+
+    const active = findAll({ status: 'active' });
+    assert.equal(active.length, 2);
+    assert.ok(active.every(p => p.status === 'active'));
+  });
+
+  test('returns products matching both category and status (intersection)', () => {
+    createProduct({ name: 'Active Electronics', sku: 'AE-1', category: 'electronics', status: 'active' });
+    createProduct({ name: 'Inactive Electronics', sku: 'IE-1', category: 'electronics', status: 'inactive' });
+    createProduct({ name: 'Active Clothing', sku: 'AC-1', category: 'clothing', status: 'active' });
+    createProduct({ name: 'Inactive Clothing', sku: 'IC-1', category: 'clothing', status: 'inactive' });
+
+    const activeElectronics = findAll({ category: 'electronics', status: 'active' });
+    assert.equal(activeElectronics.length, 1);
+    assert.equal(activeElectronics[0].sku, 'AE-1');
+    assert.equal(activeElectronics[0].category, 'electronics');
+    assert.equal(activeElectronics[0].status, 'active');
+  });
+
+  test('category filter uses index (performance - returns correct subset)', () => {
+    // Create many products across categories
+    for (let i = 0; i < 50; i++) {
+      createProduct({ name: `Electronics ${i}`, sku: `E-${i}`, category: 'electronics', price: 100 });
+    }
+    for (let i = 0; i < 30; i++) {
+      createProduct({ name: `Clothing ${i}`, sku: `C-${i}`, category: 'clothing', price: 50 });
+    }
+    for (let i = 0; i < 20; i++) {
+      createProduct({ name: `Food ${i}`, sku: `F-${i}`, category: 'food', price: 10 });
+    }
+
+    const electronics = findAll({ category: 'electronics' });
+    assert.equal(electronics.length, 50);
+    assert.ok(electronics.every(p => p.category === 'electronics'));
+  });
+
+  test('status filter uses index (performance - returns correct subset)', () => {
+    for (let i = 0; i < 40; i++) {
+      createProduct({ name: `Active ${i}`, sku: `A-${i}`, status: 'active' });
+    }
+    for (let i = 0; i < 25; i++) {
+      createProduct({ name: `Inactive ${i}`, sku: `I-${i}`, status: 'inactive' });
+    }
+    for (let i = 0; i < 15; i++) {
+      createProduct({ name: `Discontinued ${i}`, sku: `D-${i}`, status: 'discontinued' });
+    }
+
+    const active = findAll({ status: 'active' });
+    assert.equal(active.length, 40);
+    assert.ok(active.every(p => p.status === 'active'));
   });
 });
 
@@ -409,5 +469,129 @@ describe('restoreProduct', () => {
     const created = createProduct({ name: 'Test', sku: 'RES-2' });
     const restored = restoreProduct(created.id);
     assert.equal(restored, null);
+  });
+});
+
+describe('Index Maintenance', () => {
+  test('createProduct adds to category and status indexes', () => {
+    const product = createProduct({ name: 'Test', sku: 'IDX-1', category: 'electronics', status: 'active' });
+
+    const catSet = productsByCategory.get('electronics');
+    const statSet = productsByStatus.get('active');
+
+    assert.ok(catSet);
+    assert.ok(catSet.has(product.id));
+    assert.ok(statSet);
+    assert.ok(statSet.has(product.id));
+  });
+
+  test('updateProduct moves product between category indexes', () => {
+    const created = createProduct({ name: 'Test', sku: 'IDX-2', category: 'electronics', status: 'active' });
+
+    const updated = updateProduct(created.id, { category: 'clothing' });
+
+    assert.equal(updated.category, 'clothing');
+    const electronicsSet = productsByCategory.get('electronics');
+    const clothingSet = productsByCategory.get('clothing');
+    assert.ok(!electronicsSet || !electronicsSet.has(created.id));
+    assert.ok(clothingSet && clothingSet.has(created.id));
+  });
+
+  test('updateProduct moves product between status indexes', () => {
+    const created = createProduct({ name: 'Test', sku: 'IDX-3', category: 'electronics', status: 'active' });
+
+    const updated = updateProduct(created.id, { status: 'discontinued' });
+
+    assert.equal(updated.status, 'discontinued');
+    const activeSet = productsByStatus.get('active');
+    const discontinuedSet = productsByStatus.get('discontinued');
+    assert.ok(!activeSet || !activeSet.has(created.id));
+    assert.ok(discontinuedSet && discontinuedSet.has(created.id));
+  });
+
+  test('updateProduct updates both category and status indexes when both change', () => {
+    const created = createProduct({ name: 'Test', sku: 'IDX-4', category: 'electronics', status: 'active' });
+
+    const updated = updateProduct(created.id, { category: 'clothing', status: 'inactive' });
+
+    assert.equal(updated.category, 'clothing');
+    assert.equal(updated.status, 'inactive');
+    const electronicsSet = productsByCategory.get('electronics');
+    const clothingSet = productsByCategory.get('clothing');
+    const activeSet = productsByStatus.get('active');
+    const inactiveSet = productsByStatus.get('inactive');
+    assert.ok(!electronicsSet || !electronicsSet.has(created.id));
+    assert.ok(clothingSet && clothingSet.has(created.id));
+    assert.ok(!activeSet || !activeSet.has(created.id));
+    assert.ok(inactiveSet && inactiveSet.has(created.id));
+  });
+
+  test('deleteProduct removes product from category and status indexes', () => {
+    const created = createProduct({ name: 'Test', sku: 'IDX-5', category: 'electronics', status: 'active' });
+
+    deleteProduct(created.id);
+
+    const catSet = productsByCategory.get('electronics');
+    const statSet = productsByStatus.get('active');
+    assert.ok(!catSet || !catSet.has(created.id));
+    assert.ok(!statSet || !statSet.has(created.id));
+
+    // Product should not appear in findAll
+    const all = findAll({});
+    assert.equal(all.length, 0);
+  });
+
+  test('restoreProduct adds product back to category and status indexes', () => {
+    const created = createProduct({ name: 'Test', sku: 'IDX-6', category: 'electronics', status: 'active' });
+    deleteProduct(created.id);
+
+    const restored = restoreProduct(created.id);
+
+    assert.ok(restored);
+    const catSet = productsByCategory.get('electronics');
+    const statSet = productsByStatus.get('active');
+    assert.ok(catSet && catSet.has(created.id));
+    assert.ok(statSet && statSet.has(created.id));
+
+    // Product should appear in findAll again
+    const all = findAll({});
+    assert.equal(all.length, 1);
+    assert.equal(all[0].id, created.id);
+  });
+
+  test('clearAll clears category and status indexes', () => {
+    createProduct({ name: 'Test 1', sku: 'CLR-1', category: 'electronics', status: 'active' });
+    createProduct({ name: 'Test 2', sku: 'CLR-2', category: 'clothing', status: 'inactive' });
+
+    clearAll();
+
+    assert.equal(productsByCategory.size, 0);
+    assert.equal(productsByStatus.size, 0);
+    assert.equal(productsById.size, 0);
+    assert.equal(productsBySku.size, 0);
+
+    const all = findAll({});
+    assert.deepEqual(all, []);
+  });
+
+  test('archived products are excluded from index-based findAll results', () => {
+    const p1 = createProduct({ name: 'Active', sku: 'A-1', category: 'electronics', status: 'active' });
+    const p2 = createProduct({ name: 'Also Active', sku: 'A-2', category: 'electronics', status: 'active' });
+
+    deleteProduct(p1.id);
+
+    const electronics = findAll({ category: 'electronics' });
+    assert.equal(electronics.length, 1);
+    assert.equal(electronics[0].id, p2.id);
+  });
+
+  test('indexes handle empty category/status correctly after all products removed', () => {
+    const created = createProduct({ name: 'Test', sku: 'EMPTY-1', category: 'electronics', status: 'active' });
+
+    deleteProduct(created.id);
+
+    // Category and status should be removed from maps when empty
+    assert.equal(productsByCategory.has('electronics'), false);
+    assert.equal(productsByStatus.has('active'), false);
   });
 });

@@ -6,12 +6,12 @@ A RESTful API for managing a product catalogue built with Express.js and ES modu
 
 ## Prerequisites
 
-- **Node.js** v20 or higher
+- **Node.js** v24 or higher
 - **npm** v10 or higher
 
 Verify your versions:
 ```bash
-node --version  # v20.x.x
+node --version  # v24.x.x
 npm --version   # v10.x.x
 ```
 
@@ -27,6 +27,26 @@ cd product-management-api
 # Install dependencies
 npm install
 ```
+
+---
+
+## Dependencies
+
+Key runtime dependencies:
+
+| Package | Purpose |
+|---------|---------|
+| `express` | Web framework |
+| `@modelcontextprotocol/sdk` | Model Context Protocol server support |
+| `express-validator` | Request validation |
+| `uuid` | UUID v4 generation |
+| `zod` | Schema validation |
+
+Development dependencies:
+
+| Package | Purpose |
+|---------|---------|
+| `supertest` | HTTP integration testing |
 
 ---
 

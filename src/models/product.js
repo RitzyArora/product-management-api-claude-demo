@@ -8,6 +8,85 @@ const VALID_STATUSES = ['active', 'inactive', 'discontinued'];
 
 const productsById = new Map();
 const productsBySku = new Map();
+const productsByCategory = new Map(); // category -> Set of product IDs
+const productsByStatus = new Map();   // status -> Set of product IDs
+
+/**
+ * Adds a product ID to the category and status indexes.
+ * @param {Object} product - The product to index.
+ * @returns {void}
+ */
+function addToIndexes(product) {
+  if (!productsByCategory.has(product.category)) {
+    productsByCategory.set(product.category, new Set());
+  }
+  productsByCategory.get(product.category).add(product.id);
+
+  if (!productsByStatus.has(product.status)) {
+    productsByStatus.set(product.status, new Set());
+  }
+  productsByStatus.get(product.status).add(product.id);
+}
+
+/**
+ * Removes a product ID from the category and status indexes.
+ * @param {Object} product - The product to remove from indexes.
+ * @returns {void}
+ */
+function removeFromIndexes(product) {
+  const catSet = productsByCategory.get(product.category);
+  if (catSet) {
+    catSet.delete(product.id);
+    if (catSet.size === 0) {
+      productsByCategory.delete(product.category);
+    }
+  }
+
+  const statSet = productsByStatus.get(product.status);
+  if (statSet) {
+    statSet.delete(product.id);
+    if (statSet.size === 0) {
+      productsByStatus.delete(product.status);
+    }
+  }
+}
+
+/**
+ * Moves a product between indexes when category or status changes.
+ * @param {Object} product - The product that was updated.
+ * @param {string} oldCategory - Previous category value.
+ * @param {string} oldStatus - Previous status value.
+ * @returns {void}
+ */
+function moveInIndexes(product, oldCategory, oldStatus) {
+  if (oldCategory !== product.category) {
+    const oldCatSet = productsByCategory.get(oldCategory);
+    if (oldCatSet) {
+      oldCatSet.delete(product.id);
+      if (oldCatSet.size === 0) {
+        productsByCategory.delete(oldCategory);
+      }
+    }
+    if (!productsByCategory.has(product.category)) {
+      productsByCategory.set(product.category, new Set());
+    }
+    productsByCategory.get(product.category).add(product.id);
+  }
+
+  if (oldStatus !== product.status) {
+    const oldStatSet = productsByStatus.get(oldStatus);
+    if (oldStatSet) {
+      oldStatSet.delete(product.id);
+      if (oldStatSet.size === 0) {
+        productsByStatus.delete(oldStatus);
+      }
+    }
+    if (!productsByStatus.has(product.status)) {
+      productsByStatus.set(product.status, new Set());
+    }
+    productsByStatus.get(product.status).add(product.id);
+  }
+}
 
 /**
  * Validates product data against business rules.
@@ -110,6 +189,7 @@ function createProduct(data) {
 
   productsById.set(product.id, product);
   productsBySku.set(product.sku, product);
+  addToIndexes(product);
   return product;
 }
 
@@ -136,12 +216,25 @@ function findAll(filters = {}) {
 
   const searchLower = search ? search.toLowerCase() : null;
 
-  const results = [];
-  for (const product of productsById.values()) {
-    if (product.archivedAt !== null) continue;
+  // Get candidate IDs from indexes
+  let candidateIds;
+  if (category && status) {
+    const catIds = productsByCategory.get(category) || new Set();
+    const statIds = productsByStatus.get(status) || new Set();
+    candidateIds = new Set([...catIds].filter(id => statIds.has(id)));
+  } else if (category) {
+    candidateIds = productsByCategory.get(category) || new Set();
+  } else if (status) {
+    candidateIds = productsByStatus.get(status) || new Set();
+  } else {
+    candidateIds = new Set(productsById.keys());
+  }
 
-    if (category && product.category !== category) continue;
-    if (status && product.status !== status) continue;
+  const results = [];
+  for (const id of candidateIds) {
+    const product = productsById.get(id);
+    if (!product || product.archivedAt !== null) continue;
+
     if (minPrice !== undefined && product.price < minPrice) continue;
     if (maxPrice !== undefined && product.price > maxPrice) continue;
     if (inStock === true && product.stock <= 0) continue;
@@ -214,6 +307,9 @@ function updateProduct(id, patch) {
     throw new Error(errors.join('; '));
   }
 
+  const oldCategory = product.category;
+  const oldStatus = product.status;
+
   if (patch.sku !== undefined && patch.sku !== product.sku) {
     const newSku = patch.sku.trim();
     if (productsBySku.has(newSku)) {
@@ -230,6 +326,10 @@ function updateProduct(id, patch) {
   if (patch.price !== undefined) product.price = Number(patch.price);
   if (patch.stock !== undefined) product.stock = Number(patch.stock);
   if (patch.status !== undefined) product.status = patch.status;
+
+  if (oldCategory !== product.category || oldStatus !== product.status) {
+    moveInIndexes(product, oldCategory, oldStatus);
+  }
 
   productsById.set(id, product);
   return product;
@@ -250,6 +350,7 @@ function deleteProduct(id) {
   }
   product.archivedAt = new Date();
   productsById.set(id, product);
+  removeFromIndexes(product);
   return true;
 }
 
@@ -267,6 +368,7 @@ function restoreProduct(id) {
   }
   product.archivedAt = null;
   productsById.set(id, product);
+  addToIndexes(product);
   return product;
 }
 
@@ -279,6 +381,8 @@ function restoreProduct(id) {
 function clearAll() {
   productsById.clear();
   productsBySku.clear();
+  productsByCategory.clear();
+  productsByStatus.clear();
 }
 
 export {
@@ -291,6 +395,10 @@ export {
   restoreProduct,
   clearAll,
   VALID_CATEGORIES,
-  VALID_STATUSES
+  VALID_STATUSES,
+  productsById,
+  productsBySku,
+  productsByCategory,
+  productsByStatus
 };
 //End of product file
