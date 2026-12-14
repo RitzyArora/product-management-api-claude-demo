@@ -4,8 +4,12 @@
       "type": "http",
       "url": "https://api.githubcopilot.com/mcp/",
       "headers": {
-        "Authorization": "dummy"
+        "Authorization": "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"
       }
+    },
+    "product-api": {
+      "type": "http",
+      "url": "http://localhost:3000/mcp"
     }
   }
 }

@@ -6,4 +6,6 @@ const app = createApp();
 
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
+  console.log(`REST API: http://localhost:${PORT}/products`);
+console.log(`MCP:        http://localhost:${PORT}/mcp`);
 });
