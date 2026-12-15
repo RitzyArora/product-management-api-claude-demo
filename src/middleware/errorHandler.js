@@ -17,6 +17,9 @@ export function errorHandler(err, req, res, next) {
   if (message.includes('sku must be unique') || message.includes('already exists') || message.includes('duplicate SKU')) {
     return res.status(409).json(createResponse(false, null, message));
   }
+  if (message.includes('not found') || message.includes('archived')) {
+    return res.status(404).json(createResponse(false, null, message));
+  }
   if (message.includes('required') || message.includes('must be') || message.includes('cannot be empty') || message.includes('non-empty') || message.includes('non-negative') || message.includes('positive number') || message.includes('at most 2 decimal')) {
     return res.status(400).json(createResponse(false, null, message));
   }

@@ -149,3 +149,15 @@ export const validateBulkCreate = [
     .isIn(VALID_STATUSES).withMessage(`status must be one of: ${VALID_STATUSES.join(', ')}`),
   handleValidationErrors
 ];
+
+export const validateBulkStatusUpdate = [
+  body('ids')
+    .exists().withMessage('ids array is required')
+    .isArray({ min: 1 }).withMessage('ids must be a non-empty array'),
+  body('ids.*')
+    .isUUID().withMessage('each id must be a valid UUID'),
+  body('status')
+    .exists().withMessage('status is required')
+    .isIn(VALID_STATUSES).withMessage(`status must be one of: ${VALID_STATUSES.join(', ')}`),
+  handleValidationErrors
+];

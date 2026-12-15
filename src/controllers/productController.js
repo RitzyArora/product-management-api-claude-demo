@@ -5,6 +5,7 @@ import {
   findById,
   findBySku,
   updateProduct,
+  updateProductsBulkStatus,
   deleteProduct,
   restoreProduct
 } from '../models/product.js';
@@ -210,4 +211,25 @@ export const restoreProductHandler = catchAsync(async (req, res) => {
 export const createProductsBulkHandler = catchAsync(async (req, res) => {
   const products = createProductsBulk(req.body.products);
   res.status(201).json(createResponse(true, products));
+});
+
+/**
+ * PATCH /products/bulk-status - Update status of multiple products atomically.
+ * @param {import("express").Request} req - Express request object.
+ * @param {Object} req.body - Request body.
+ * @param {string[]} req.body.ids - Array of product UUIDs (required, non-empty).
+ * @param {string} req.body.status - New status (required, active|inactive|discontinued).
+ * @param {import("express").Response} res - Express response object.
+ * @param {import("express").NextFunction} next - Express next middleware function.
+ * @returns {Promise<void>} Responds with updated products.
+ * @throws {Error} Handled by catchAsync; validation errors bubble to error handler.
+ * @status 200 - Success, returns { success: true, data: Product[] }
+ * @status 400 - Validation failed (ids must be non-empty array of UUIDs, status must be valid enum)
+ * @status 404 - Any product not found or archived
+ * @status 500 - Internal server error
+ */
+export const updateProductsBulkStatusHandler = catchAsync(async (req, res) => {
+  const { ids, status } = req.body;
+  const products = updateProductsBulkStatus(ids, status);
+  res.json(createResponse(true, products));
 });

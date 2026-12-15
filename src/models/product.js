@@ -442,6 +442,59 @@ function restoreProduct(id) {
 }
 
 /**
+ * Updates the status of multiple products atomically (all-or-nothing).
+ * @param {string[]} ids - Array of product UUIDs to update.
+ * @param {string} status - New status (must be in VALID_STATUSES).
+ * @returns {Object[]} Array of updated products.
+ * @throws {Error} If any product is not found, archived, or validation fails (no products updated).
+ * @note All products are validated first, then updates are applied atomically.
+ */
+function updateProductsBulkStatus(ids, status) {
+  if (!Array.isArray(ids) || ids.length === 0) {
+    throw new Error('ids array is required and must not be empty');
+  }
+
+  if (!VALID_STATUSES.includes(status)) {
+    throw new Error(`status must be one of: ${VALID_STATUSES.join(', ')}`);
+  }
+
+  // Validate all products exist and are not archived
+  const productsToUpdate = [];
+  const errors = [];
+
+  for (const id of ids) {
+    const product = productsById.get(id);
+    if (!product) {
+      errors.push(`Product with id '${id}' not found`);
+    } else if (product.archivedAt !== null) {
+      errors.push(`Product with id '${id}' is archived`);
+    } else {
+      productsToUpdate.push(product);
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new Error(errors.join('; '));
+  }
+
+  // All validations passed - apply updates atomically
+  const updatedProducts = [];
+  for (const product of productsToUpdate) {
+    const oldStatus = product.status;
+    product.status = status;
+
+    if (oldStatus !== product.status) {
+      moveInIndexes(product, product.category, oldStatus);
+    }
+
+    productsById.set(product.id, product);
+    updatedProducts.push(product);
+  }
+
+  return updatedProducts;
+}
+
+/**
  * Clears all products from the in-memory store.
  * @returns {void}
  * @throws {Error} Never throws.
@@ -461,6 +514,7 @@ export {
   findById,
   findBySku,
   updateProduct,
+  updateProductsBulkStatus,
   deleteProduct,
   restoreProduct,
   clearAll,
