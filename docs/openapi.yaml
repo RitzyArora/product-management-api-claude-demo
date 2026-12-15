@@ -227,6 +227,47 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /products/bulk:
+    post:
+      tags: [Products]
+      summary: Create multiple products atomically
+      description: |
+        Creates multiple products in a single request. All products are validated first,
+        and if any product is invalid or has a conflicting SKU, the entire batch is
+        rejected and no products are created.
+      operationId: createProductsBulk
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductBulkInput'
+      responses:
+        '201':
+          description: Products created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductsResponse'
+        '400':
+          description: Validation failed (missing required fields, invalid values, duplicate SKUs in batch)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: SKU conflicts with existing product
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 components:
   parameters:
     ProductId:
@@ -535,3 +576,15 @@ components:
             error:
               type: 'null'
               const: null
+
+    # Input for POST /products/bulk (bulk create)
+    ProductBulkInput:
+      type: object
+      required: [products]
+      properties:
+        products:
+          type: array
+          description: Array of products to create (minimum 1)
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ProductInput'

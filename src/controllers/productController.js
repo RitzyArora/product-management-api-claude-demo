@@ -1,5 +1,6 @@
 import {
   createProduct,
+  createProductsBulk,
   findAll,
   findById,
   findBySku,
@@ -183,4 +184,30 @@ export const restoreProductHandler = catchAsync(async (req, res) => {
   }
 
   res.json(createResponse(true, restored));
+});
+
+/**
+ * POST /products/bulk - Create multiple products atomically.
+ * @param {import("express").Request} req - Express request object.
+ * @param {Object} req.body - Request body.
+ * @param {Object[]} req.body.products - Array of product data.
+ * @param {string} req.body.products[].name - Product name (required, non-empty).
+ * @param {string} req.body.products[].sku - Unique SKU (required, non-empty).
+ * @param {string} [req.body.products[].description] - Product description.
+ * @param {string} [req.body.products[].category='other'] - Category (electronics|clothing|food|books|other).
+ * @param {number} [req.body.products[].price] - Price (positive, max 2 decimals).
+ * @param {number} [req.body.products[].stock] - Stock (non-negative integer).
+ * @param {string} [req.body.products[].status='active'] - Status (active|inactive|discontinued).
+ * @param {import("express").Response} res - Express response object.
+ * @param {import("express").NextFunction} next - Express next middleware function.
+ * @returns {Promise<void>} Responds with created products.
+ * @throws {Error} Handled by catchAsync; validation errors bubble to error handler.
+ * @status 201 - Created, returns { success: true, data: Product[] }
+ * @status 400 - Validation failed (missing required fields, invalid values, duplicate SKUs in batch)
+ * @status 409 - SKU conflicts with existing product
+ * @status 500 - Internal server error
+ */
+export const createProductsBulkHandler = catchAsync(async (req, res) => {
+  const products = createProductsBulk(req.body.products);
+  res.status(201).json(createResponse(true, products));
 });

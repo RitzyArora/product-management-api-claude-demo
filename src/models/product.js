@@ -194,6 +194,75 @@ function createProduct(data) {
 }
 
 /**
+ * Creates multiple products atomically (all-or-nothing).
+ * @param {Object[]} productsData - Array of product data objects.
+ * @returns {Object[]} Array of created products.
+ * @throws {Error} If any product is invalid or any SKU conflicts (no products created).
+ */
+function createProductsBulk(productsData) {
+  if (!Array.isArray(productsData) || productsData.length === 0) {
+    throw new Error('products array is required and must not be empty');
+  }
+
+  // Validate all products first
+  const allErrors = [];
+  const skusInBatch = new Set();
+
+  for (let i = 0; i < productsData.length; i++) {
+    const data = productsData[i];
+    const errors = validateProduct(data);
+    if (errors.length > 0) {
+      allErrors.push(`Product at index ${i}: ${errors.join('; ')}`);
+    }
+
+    // Check for duplicate SKUs within the batch
+    const sku = data.sku?.trim();
+    if (sku) {
+      if (skusInBatch.has(sku)) {
+        allErrors.push(`Product at index ${i}: duplicate SKU '${sku}' in batch`);
+      } else {
+        skusInBatch.add(sku);
+      }
+    }
+  }
+
+  // Check for SKU conflicts with existing products
+  for (const sku of skusInBatch) {
+    if (productsBySku.has(sku)) {
+      allErrors.push(`SKU '${sku}' already exists`);
+    }
+  }
+
+  if (allErrors.length > 0) {
+    throw new Error(allErrors.join('; '));
+  }
+
+  // All validations passed - create all products atomically
+  const createdProducts = [];
+  for (const data of productsData) {
+    const product = {
+      id: uuidv4(),
+      name: data.name.trim(),
+      sku: data.sku.trim(),
+      description: data.description ? data.description.trim() : '',
+      category: data.category || 'other',
+      price: data.price !== undefined ? Number(data.price) : 0,
+      stock: data.stock !== undefined ? Number(data.stock) : 0,
+      status: data.status || 'active',
+      createdAt: new Date(),
+      archivedAt: null
+    };
+
+    productsById.set(product.id, product);
+    productsBySku.set(product.sku, product);
+    addToIndexes(product);
+    createdProducts.push(product);
+  }
+
+  return createdProducts;
+}
+
+/**
  * Retrieves all non-archived products with optional filtering.
  * @param {Object} [filters={}] - Filter criteria.
  * @param {string} [filters.category] - Filter by category (exact match).
@@ -387,6 +456,7 @@ function clearAll() {
 
 export {
   createProduct,
+  createProductsBulk,
   findAll,
   findById,
   findBySku,

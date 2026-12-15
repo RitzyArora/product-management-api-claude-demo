@@ -109,3 +109,43 @@ export const validateFilters = [
     .isString().withMessage('search must be a string'),
   handleValidationErrors
 ];
+
+export const validateBulkCreate = [
+  body('products')
+    .exists().withMessage('products array is required')
+    .isArray({ min: 1 }).withMessage('products must be a non-empty array'),
+  body('products.*.name')
+    .exists().withMessage('name is required')
+    .isString().withMessage('name must be a string')
+    .trim()
+    .notEmpty().withMessage('name cannot be empty'),
+  body('products.*.sku')
+    .exists().withMessage('sku is required')
+    .isString().withMessage('sku must be a string')
+    .trim()
+    .notEmpty().withMessage('sku cannot be empty'),
+  body('products.*.description')
+    .optional()
+    .isString().withMessage('description must be a string'),
+  body('products.*.category')
+    .optional()
+    .isIn(VALID_CATEGORIES).withMessage(`category must be one of: ${VALID_CATEGORIES.join(', ')}`),
+  body('products.*.price')
+    .optional()
+    .isFloat({ gt: 0 }).withMessage('price must be a positive number')
+    .custom(value => {
+      const num = Number(value);
+      const rounded = Math.round(num * 100);
+      if (!Number.isInteger(rounded) || rounded !== num * 100) {
+        throw new Error('price must have at most 2 decimal places');
+      }
+      return true;
+    }),
+  body('products.*.stock')
+    .optional()
+    .isInt({ min: 0 }).withMessage('stock must be a non-negative integer'),
+  body('products.*.status')
+    .optional()
+    .isIn(VALID_STATUSES).withMessage(`status must be one of: ${VALID_STATUSES.join(', ')}`),
+  handleValidationErrors
+];
