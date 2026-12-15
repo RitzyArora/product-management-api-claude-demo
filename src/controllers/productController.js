@@ -89,7 +89,7 @@ export const getProductById = catchAsync(async (req, res) => {
  * @param {string} [req.body.description] - Product description.
  * @param {string} [req.body.category='other'] - Category (electronics|clothing|food|books|other).
  * @param {number} [req.body.price] - Price (positive, max 2 decimals).
- * @param {number} [req.body.stock] - Stock (non-negative Integer).
+ * @param {number} [req.body.stock] - Stock (non-negative integer).
  * @param {string} [req.body.status='active'] - Status (active|inactive|discontinued).
  * @param {import("express").Response} res - Express response object.
  * @param {import("express").NextFunction} next - Express next middleware function.
