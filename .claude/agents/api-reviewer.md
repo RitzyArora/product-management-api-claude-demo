@@ -30,6 +30,7 @@ envelope
 - No magic strings: category and status enums must be defined as constants
 - No duplicated validation logic between routes and controllers
 - Every exported function must have a JSDoc comment
+- Every tool registration in src/mcp.js must have both a description and a Zod inputSchema; tools without schemas must be flagged as High severity
 ### Testing
 - Every new route must have a corresponding test in tests/
 - Tests must use beforeEach to call productModel.clearAll()

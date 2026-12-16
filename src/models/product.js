@@ -175,7 +175,7 @@ function createProduct(data) {
   }
 
   const product = {
-    id: uuidv4(),
+   id: uuidv4(),
     name: data.name.trim(),
     sku,
     description: data.description ? data.description.trim() : '',
