@@ -1,5 +1,9 @@
-function createResponse(success, data, error = null) {
-  return { success, data, error };
+function createResponse(success, data, error = null, details = null) {
+  const response = { success, data, error };
+  if (details !== null) {
+    response.details = details;
+  }
+  return response;
 }
 
 export function errorHandler(err, req, res, next) {
@@ -14,9 +18,23 @@ export function errorHandler(err, req, res, next) {
   }
 
   const message = err && err.message ? err.message : '';
+
+  // SKU conflicts (including from BulkValidationError) -> 409
   if (message.includes('sku must be unique') || message.includes('already exists') || message.includes('duplicate SKU')) {
     return res.status(409).json(createResponse(false, null, message));
   }
+
+  // Batch size limit exceeded -> 400 per brief
+  if (message.includes('batch size exceeds maximum')) {
+    const details = err.details && Array.isArray(err.details) ? err.details : [{ field: 'products', message }];
+    return res.status(400).json(createResponse(false, null, message, details));
+  }
+
+  // Handle bulk validation errors with structured details (422)
+  if (err.name === 'BulkValidationError' && err.details && Array.isArray(err.details)) {
+    return res.status(422).json(createResponse(false, null, err.message, err.details));
+  }
+
   if (message.includes('not found') || message.includes('archived')) {
     return res.status(404).json(createResponse(false, null, message));
   }

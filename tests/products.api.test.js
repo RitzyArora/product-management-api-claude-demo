@@ -493,14 +493,14 @@ describe('Concurrency', () => {
 });
 
 describe('POST /products/bulk', () => {
-  test('returns 201 with array of created products', async () => {
+  test('returns 201 with products array on successful batch creation', async () => {
     const res = await request(app)
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'Product A', sku: 'BULK-001', price: 10, stock: 5 },
-          { name: 'Product B', sku: 'BULK-002', price: 20, stock: 10 },
-          { name: 'Product C', sku: 'BULK-003', price: 30, stock: 15 }
+          { name: 'Product A', sku: 'BULK-001', category: 'electronics', price: 10.00, stock: 5 },
+          { name: 'Product B', sku: 'BULK-002', category: 'clothing', price: 20.00, stock: 10 },
+          { name: 'Product C', sku: 'BULK-003', category: 'books', price: 30.00, stock: 15 }
         ]
       })
       .expect(201);
@@ -512,191 +512,220 @@ describe('POST /products/bulk', () => {
     assert.equal(res.body.data[0].name, 'Product A');
     assert.equal(res.body.data[1].name, 'Product B');
     assert.equal(res.body.data[2].name, 'Product C');
+    assert.equal(res.body.data[0].sku, 'BULK-001');
+    assert.equal(res.body.data[1].sku, 'BULK-002');
+    assert.equal(res.body.data[2].sku, 'BULK-003');
+    assert.equal(res.body.data[0].category, 'electronics');
+    assert.equal(res.body.data[1].category, 'clothing');
+    assert.equal(res.body.data[2].category, 'books');
   });
 
-  test('returns 400 when products array is missing', async () => {
+  test('returns 422 with details when products array is missing', async () => {
     const res = await request(app)
       .post('/products/bulk')
       .send({})
-      .expect(400);
+      .expect(422);
 
     assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('products'));
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.field === 'products' && d.message.includes('required')));
   });
 
-  test('returns 400 when products is not an array', async () => {
+  test('returns 422 with details when products is not an array', async () => {
     const res = await request(app)
       .post('/products/bulk')
       .send({ products: 'not-an-array' })
-      .expect(400);
+      .expect(422);
 
     assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('array'));
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.field === 'products' && d.message.includes('array')));
   });
 
-  test('returns 400 when products array is empty', async () => {
+  test('returns 422 with details when products array is empty', async () => {
     const res = await request(app)
       .post('/products/bulk')
       .send({ products: [] })
-      .expect(400);
+      .expect(422);
 
     assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('non-empty array'));
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.field === 'products' && d.message.includes('non-empty')));
   });
 
-  test('returns 400 when any product is missing name', async () => {
+  test('returns 422 with details when any product is missing required fields', async () => {
     const res = await request(app)
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'Valid', sku: 'BULK-001', price: 10 },
-          { sku: 'BULK-002', price: 20 }
+          { name: 'Valid', sku: 'VALID-001', category: 'electronics', price: 10, stock: 5 },
+          { sku: 'MISSING-NAME', category: 'electronics', price: 20, stock: 10 },
+          { name: 'Missing Category', sku: 'MISSING-CAT', price: 30, stock: 15 },
+          { name: 'Missing Price', sku: 'MISSING-PRICE', category: 'electronics', stock: 20 },
+          { name: 'Missing Stock', sku: 'MISSING-STOCK', category: 'electronics', price: 40 }
         ]
       })
-      .expect(400);
+      .expect(422);
 
     assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('name'));
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('name')));
+    assert.ok(res.body.details.some(d => d.message.includes('category')));
+    assert.ok(res.body.details.some(d => d.message.includes('price')));
+    assert.ok(res.body.details.some(d => d.message.includes('stock')));
   });
 
-  test('returns 400 when any product is missing sku', async () => {
+  test('returns 422 with details when SKU format is invalid (must be uppercase alphanumeric/hyphen, 3-20 chars)', async () => {
     const res = await request(app)
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'Valid', sku: 'BULK-001', price: 10 },
-          { name: 'Invalid', price: 20 }
+          { name: 'Valid', sku: 'VALID-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Lowercase', sku: 'lowercase-sku', category: 'electronics', price: 20, stock: 10 },
+          { name: 'Too Short', sku: 'AB', category: 'electronics', price: 30, stock: 15 },
+          { name: 'Special Chars', sku: 'INVALID@SKU', category: 'electronics', price: 40, stock: 20 },
+          { name: 'Too Long', sku: 'THIS-SKU-IS-WAY-TOO-LONG-FOR-THE-LIMIT', category: 'electronics', price: 50, stock: 25 }
         ]
       })
-      .expect(400);
+      .expect(422);
 
     assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('sku'));
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.field.includes('sku') && d.message.includes('format')));
   });
 
-  test('returns 400 when any product has invalid price', async () => {
+  test('returns 422 with details when duplicate SKU within batch', async () => {
     const res = await request(app)
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'Valid', sku: 'BULK-001', price: 10 },
-          { name: 'Invalid', sku: 'BULK-002', price: -5 }
+          { name: 'Product A', sku: 'DUPLICATE-SKU', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Product B', sku: 'DUPLICATE-SKU', category: 'clothing', price: 20, stock: 10 }
         ]
       })
-      .expect(400);
+      .expect(422);
 
     assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('price'));
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('duplicate SKU')));
   });
 
-  test('returns 400 when any product has invalid price decimal places', async () => {
-    const res = await request(app)
-      .post('/products/bulk')
-      .send({
-        products: [
-          { name: 'Valid', sku: 'BULK-001', price: 10 },
-          { name: 'Invalid', sku: 'BULK-002', price: 10.123 }
-        ]
-      })
-      .expect(400);
-
-    assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('decimal'));
-  });
-
-  test('returns 400 when any product has invalid category', async () => {
-    const res = await request(app)
-      .post('/products/bulk')
-      .send({
-        products: [
-          { name: 'Valid', sku: 'BULK-001', price: 10 },
-          { name: 'Invalid', sku: 'BULK-002', price: 10, category: 'invalid' }
-        ]
-      })
-      .expect(400);
-
-    assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('category'));
-  });
-
-  test('returns 400 when any product has invalid status', async () => {
-    const res = await request(app)
-      .post('/products/bulk')
-      .send({
-        products: [
-          { name: 'Valid', sku: 'BULK-001', price: 10 },
-          { name: 'Invalid', sku: 'BULK-002', price: 10, status: 'invalid' }
-        ]
-      })
-      .expect(400);
-
-    assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('status'));
-  });
-
-  test('returns 400 when any product has negative stock', async () => {
-    const res = await request(app)
-      .post('/products/bulk')
-      .send({
-        products: [
-          { name: 'Valid', sku: 'BULK-001', price: 10 },
-          { name: 'Invalid', sku: 'BULK-002', price: 10, stock: -1 }
-        ]
-      })
-      .expect(400);
-
-    assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('stock'));
-  });
-
-  test('returns 409 when any product SKU conflicts with existing product', async () => {
+  test('returns 422 with details when SKU conflicts with existing product in store', async () => {
     await request(app)
       .post('/products')
-      .send({ name: 'Existing', sku: 'EXISTING-SKU', price: 10 })
+      .send({ name: 'Existing', sku: 'EXISTING-SKU', category: 'electronics', price: 10, stock: 5 })
       .expect(201);
 
     const res = await request(app)
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'New Product', sku: 'BULK-001', price: 10 },
-          { name: 'Conflict', sku: 'EXISTING-SKU', price: 20 }
+          { name: 'New Product', sku: 'NEW-SKU-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Conflict', sku: 'EXISTING-SKU', category: 'clothing', price: 20, stock: 10 }
         ]
       })
-      .expect(409);
+      .expect(422);
 
     assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('already exists'));
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('already exists')));
   });
 
-  test('returns 409 when SKUs within batch are duplicated', async () => {
+  test('returns 422 with details when batch exceeds 100 items', async () => {
+    const products = Array.from({ length: 101 }, (_, i) => ({
+      name: `Product ${i}`,
+      sku: `BULK-${String(i).padStart(3, '0')}`,
+      category: 'electronics',
+      price: 10,
+      stock: 5
+    }));
+
+    const res = await request(app)
+      .post('/products/bulk')
+      .send({ products })
+      .expect(422);
+
+    assert.equal(res.body.success, false);
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('exceeds maximum')));
+  });
+
+  test('returns 422 with details for invalid price (zero, negative, or too many decimals)', async () => {
     const res = await request(app)
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'Product A', sku: 'DUPLICATE-SKU', price: 10 },
-          { name: 'Product B', sku: 'DUPLICATE-SKU', price: 20 }
+          { name: 'Valid', sku: 'VALID-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Zero Price', sku: 'ZERO-PRICE', category: 'electronics', price: 0, stock: 10 },
+          { name: 'Negative Price', sku: 'NEG-PRICE', category: 'electronics', price: -5, stock: 15 },
+          { name: 'Too Many Decimals', sku: 'DEC-PRICE', category: 'electronics', price: 10.123, stock: 20 }
         ]
       })
-      .expect(409);
+      .expect(422);
 
     assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('duplicate SKU'));
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('price')));
   });
 
-  test('returns 400 when price is zero', async () => {
+  test('returns 422 with details for invalid category', async () => {
     const res = await request(app)
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'Valid', sku: 'BULK-001', price: 10 },
-          { name: 'Invalid', sku: 'BULK-002', price: 0 }
+          { name: 'Valid', sku: 'VALID-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Invalid Category', sku: 'INVALID-CAT', category: 'invalid-category', price: 20, stock: 10 }
         ]
       })
-      .expect(400);
+      .expect(422);
 
     assert.equal(res.body.success, false);
-    assert.ok(res.body.error.includes('price'));
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('category')));
+  });
+
+  test('returns 422 with details for invalid status', async () => {
+    const res = await request(app)
+      .post('/products/bulk')
+      .send({
+        products: [
+          { name: 'Valid', sku: 'VALID-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Invalid Status', sku: 'INVALID-STATUS', category: 'electronics', price: 20, stock: 10, status: 'invalid-status' }
+        ]
+      })
+      .expect(422);
+
+    assert.equal(res.body.success, false);
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('status')));
+  });
+
+  test('returns 422 with details for negative stock', async () => {
+    const res = await request(app)
+      .post('/products/bulk')
+      .send({
+        products: [
+          { name: 'Valid', sku: 'VALID-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Negative Stock', sku: 'NEG-STOCK', category: 'electronics', price: 20, stock: -1 }
+        ]
+      })
+      .expect(422);
+
+    assert.equal(res.body.success, false);
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('stock')));
   });
 
   test('atomic rollback: no products created if any validation fails', async () => {
@@ -704,57 +733,90 @@ describe('POST /products/bulk', () => {
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'Valid', sku: 'BULK-001', price: 10 },
-          { name: 'Invalid', sku: 'BULK-002', price: -5 }
+          { name: 'Valid', sku: 'VALID-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Invalid', sku: 'INVALID-002', category: 'electronics', price: -5, stock: 10 }
         ]
       })
-      .expect(400);
+      .expect(422);
 
     // Verify no NEW products were created (seeded products remain)
     const allRes = await request(app).get('/products').expect(200);
-    const bulkSkus = allRes.body.data.filter(p => p.sku.startsWith('BULK-')).map(p => p.sku);
+    const bulkSkus = allRes.body.data.filter(p => p.sku.startsWith('VALID-') || p.sku.startsWith('INVALID-')).map(p => p.sku);
     assert.equal(bulkSkus.length, 0);
   });
 
   test('atomic rollback: no products created if SKU conflicts with existing', async () => {
     await request(app)
       .post('/products')
-      .send({ name: 'Existing', sku: 'EXISTING-SKU', price: 10 })
+      .send({ name: 'Existing', sku: 'EXISTING-SKU', category: 'electronics', price: 10, stock: 5 })
       .expect(201);
 
     const res = await request(app)
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'New Product', sku: 'BULK-001', price: 10 },
-          { name: 'Conflict', sku: 'EXISTING-SKU', price: 20 }
+          { name: 'New Product', sku: 'NEW-SKU-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Conflict', sku: 'EXISTING-SKU', category: 'clothing', price: 20, stock: 10 }
         ]
       })
-      .expect(409);
+      .expect(422);
 
-    // Verify only existing product exists (no BULK- products created)
+    // Verify only existing product exists (no NEW-SKU products created)
     const allRes = await request(app).get('/products').expect(200);
-    const bulkSkus = allRes.body.data.filter(p => p.sku.startsWith('BULK-')).map(p => p.sku);
-    assert.equal(bulkSkus.length, 0);
+    const newSkus = allRes.body.data.filter(p => p.sku.startsWith('NEW-SKU')).map(p => p.sku);
+    assert.equal(newSkus.length, 0);
     assert.ok(allRes.body.data.some(p => p.sku === 'EXISTING-SKU'));
   });
 
-  test('accepts optional fields with defaults', async () => {
+  test('atomic rollback: no products created if duplicate SKU within batch', async () => {
     const res = await request(app)
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'Minimal', sku: 'BULK-001', price: 10 }
+          { name: 'Product A', sku: 'DUPLICATE-SKU', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Product B', sku: 'DUPLICATE-SKU', category: 'clothing', price: 20, stock: 10 }
+        ]
+      })
+      .expect(422);
+
+    // Verify no products created
+    const allRes = await request(app).get('/products').expect(200);
+    const dupSkus = allRes.body.data.filter(p => p.sku === 'DUPLICATE-SKU').map(p => p.sku);
+    assert.equal(dupSkus.length, 0);
+  });
+
+  test('accepts optional fields with defaults (status, description)', async () => {
+    const res = await request(app)
+      .post('/products/bulk')
+      .send({
+        products: [
+          { name: 'Minimal', sku: 'MINIMAL-001', category: 'electronics', price: 10, stock: 5 }
         ]
       })
       .expect(201);
 
     assert.equal(res.body.success, true);
+    assert.equal(res.body.data.length, 1);
     assert.equal(res.body.data[0].status, 'active');
-    assert.equal(res.body.data[0].stock, 0);
-    assert.equal(res.body.data[0].category, 'other');
     assert.equal(res.body.data[0].description, '');
     assert.equal(res.body.data[0].archivedAt, null);
+  });
+
+  test('accepts optional status field when provided', async () => {
+    const res = await request(app)
+      .post('/products/bulk')
+      .send({
+        products: [
+          { name: 'Inactive', sku: 'INACTIVE-001', category: 'electronics', price: 10, stock: 5, status: 'inactive' },
+          { name: 'Discontinued', sku: 'DISCONTINUED-001', category: 'electronics', price: 20, stock: 10, status: 'discontinued' }
+        ]
+      })
+      .expect(201);
+
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.data.length, 2);
+    assert.equal(res.body.data[0].status, 'inactive');
+    assert.equal(res.body.data[1].status, 'discontinued');
   });
 
   test('ignores unknown fields in products', async () => {
@@ -762,12 +824,63 @@ describe('POST /products/bulk', () => {
       .post('/products/bulk')
       .send({
         products: [
-          { name: 'Test', sku: 'BULK-001', price: 10, unknownField: 'ignored' }
+          { name: 'Test', sku: 'TEST-001', category: 'electronics', price: 10, stock: 5, unknownField: 'ignored' }
         ]
       })
       .expect(201);
 
     assert.equal(res.body.success, true);
     assert.ok(!('unknownField' in res.body.data[0]));
+  });
+
+  test('returns 422 with details when category is missing from a product', async () => {
+    const res = await request(app)
+      .post('/products/bulk')
+      .send({
+        products: [
+          { name: 'Valid', sku: 'VALID-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Missing Category', sku: 'MISSING-CAT', price: 20, stock: 10 }
+        ]
+      })
+      .expect(422);
+
+    assert.equal(res.body.success, false);
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('category')));
+  });
+
+  test('returns 422 with details when price is missing from a product', async () => {
+    const res = await request(app)
+      .post('/products/bulk')
+      .send({
+        products: [
+          { name: 'Valid', sku: 'VALID-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Missing Price', sku: 'MISSING-PRICE', category: 'electronics', stock: 10 }
+        ]
+      })
+      .expect(422);
+
+    assert.equal(res.body.success, false);
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('price')));
+  });
+
+  test('returns 422 with details when stock is missing from a product', async () => {
+    const res = await request(app)
+      .post('/products/bulk')
+      .send({
+        products: [
+          { name: 'Valid', sku: 'VALID-001', category: 'electronics', price: 10, stock: 5 },
+          { name: 'Missing Stock', sku: 'MISSING-STOCK', category: 'electronics', price: 20 }
+        ]
+      })
+      .expect(422);
+
+    assert.equal(res.body.success, false);
+    assert.ok(res.body.error);
+    assert.ok(Array.isArray(res.body.details));
+    assert.ok(res.body.details.some(d => d.message.includes('stock')));
   });
 });

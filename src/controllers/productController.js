@@ -193,24 +193,24 @@ export const restoreProductHandler = catchAsync(async (req, res) => {
  * @param {Object} req.body - Request body.
  * @param {Object[]} req.body.products - Array of product data.
  * @param {string} req.body.products[].name - Product name (required, non-empty).
- * @param {string} req.body.products[].sku - Unique SKU (required, non-empty).
+ * @param {string} req.body.products[].sku - Unique SKU (required, non-empty, format ^[A-Z0-9-]{3,20}$).
  * @param {string} [req.body.products[].description] - Product description.
- * @param {string} [req.body.products[].category='other'] - Category (electronics|clothing|food|books|other).
- * @param {number} [req.body.products[].price] - Price (positive, max 2 decimals).
- * @param {number} [req.body.products[].stock] - Stock (non-negative integer).
+ * @param {string} req.body.products[].category - Category (electronics|clothing|food|books|other, required).
+ * @param {number} req.body.products[].price - Price (positive, max 2 decimals, required).
+ * @param {number} req.body.products[].stock - Stock (non-negative integer, required).
  * @param {string} [req.body.products[].status='active'] - Status (active|inactive|discontinued).
  * @param {import("express").Response} res - Express response object.
  * @param {import("express").NextFunction} next - Express next middleware function.
  * @returns {Promise<void>} Responds with created products.
- * @throws {Error} Handled by catchAsync; validation errors bubble to error handler.
+ * @throws {Error} Handled by catchAsync; validation errors return 422 with details.
  * @status 201 - Created, returns { success: true, data: Product[] }
- * @status 400 - Validation failed (missing required fields, invalid values, duplicate SKUs in batch)
- * @status 409 - SKU conflicts with existing product
+ * @status 422 - Validation failed (details array in response)
  * @status 500 - Internal server error
  */
 export const createProductsBulkHandler = catchAsync(async (req, res) => {
-  const products = createProductsBulk(req.body.products);
-  res.status(201).json(createResponse(true, products));
+  const { products } = req.body;
+  const createdProducts = createProductsBulk(products);
+  res.status(201).json(createResponse(true, createdProducts));
 });
 
 /**

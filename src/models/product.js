@@ -6,6 +6,23 @@ const VALID_CATEGORIES = ['electronics', 'clothing', 'food', 'books', 'other'];
 /** Valid product statuses. */
 const VALID_STATUSES = ['active', 'inactive', 'discontinued'];
 
+/**
+ * Custom error for bulk validation failures with structured details.
+ */
+class BulkValidationError extends Error {
+  constructor(message, details) {
+    super(message);
+    this.name = 'BulkValidationError';
+    this.details = details;
+  }
+}
+
+/** SKU format regex for bulk import: uppercase alphanumeric and hyphens, 3-20 chars. */
+const SKU_FORMAT_REGEX = /^[A-Z0-9-]{3,20}$/;
+
+/** Maximum batch size for bulk operations. */
+const MAX_BATCH_SIZE = 100;
+
 const productsById = new Map();
 const productsBySku = new Map();
 const productsByCategory = new Map(); // category -> Set of product IDs
@@ -99,9 +116,10 @@ function moveInIndexes(product, oldCategory, oldStatus) {
  * @param {number} [data.stock] - Stock quantity (non-negative integer).
  * @param {string} [data.status] - Product status (must be in VALID_STATUSES).
  * @param {boolean} isUpdate - Whether this is an update (partial) or create (full) validation.
+ * @param {boolean} isBulk - Whether this is a bulk create validation (stricter rules).
  * @returns {string[]} Array of error messages; empty if valid.
  */
-function validateProduct(data, isUpdate = false) {
+function validateProduct(data, isUpdate = false, isBulk = false) {
   const errors = [];
 
   if (!isUpdate) {
@@ -110,6 +128,8 @@ function validateProduct(data, isUpdate = false) {
     }
     if (!data.sku || typeof data.sku !== 'string' || data.sku.trim() === '') {
       errors.push('sku is required and must be a non-empty string');
+    } else if (!SKU_FORMAT_REGEX.test(data.sku.trim())) {
+      errors.push('sku must match format ^[A-Z0-9-]{3,20}$');
     }
   } else {
     if (data.name !== undefined && (typeof data.name !== 'string' || data.name.trim() === '')) {
@@ -117,26 +137,43 @@ function validateProduct(data, isUpdate = false) {
     }
     if (data.sku !== undefined && (typeof data.sku !== 'string' || data.sku.trim() === '')) {
       errors.push('sku must be a non-empty string');
+    } else if (data.sku !== undefined && !SKU_FORMAT_REGEX.test(data.sku.trim())) {
+      errors.push('sku must match format ^[A-Z0-9-]{3,20}$');
     }
   }
 
-  if (data.category !== undefined) {
-    if (!VALID_CATEGORIES.includes(data.category)) {
-      errors.push(`category must be one of: ${VALID_CATEGORIES.join(', ')}`);
+  if (isBulk) {
+    // For bulk create, category, price, and stock are required
+    if (!data.category || typeof data.category !== 'string' || !VALID_CATEGORIES.includes(data.category)) {
+      errors.push(`category is required and must be one of: ${VALID_CATEGORIES.join(', ')}`);
     }
-  }
-
-  if (data.price !== undefined) {
-    if (typeof data.price !== 'number' || data.price <= 0) {
-      errors.push('price must be a positive number');
+    if (data.price === undefined || typeof data.price !== 'number' || data.price <= 0) {
+      errors.push('price is required and must be a positive number');
     } else if (!Number.isInteger(Math.round(data.price * 100))) {
       errors.push('price must have at most 2 decimal places');
     }
-  }
+    if (data.stock === undefined || !Number.isInteger(data.stock) || data.stock < 0) {
+      errors.push('stock is required and must be a non-negative integer');
+    }
+  } else {
+    if (data.category !== undefined) {
+      if (!VALID_CATEGORIES.includes(data.category)) {
+        errors.push(`category must be one of: ${VALID_CATEGORIES.join(', ')}`);
+      }
+    }
 
-  if (data.stock !== undefined) {
-    if (!Number.isInteger(data.stock) || data.stock < 0) {
-      errors.push('stock must be a non-negative integer');
+    if (data.price !== undefined) {
+      if (typeof data.price !== 'number' || data.price <= 0) {
+        errors.push('price must be a positive number');
+      } else if (!Number.isInteger(Math.round(data.price * 100))) {
+        errors.push('price must have at most 2 decimal places');
+      }
+    }
+
+    if (data.stock !== undefined) {
+      if (!Number.isInteger(data.stock) || data.stock < 0) {
+        errors.push('stock must be a non-negative integer');
+      }
     }
   }
 
@@ -164,7 +201,7 @@ function validateProduct(data, isUpdate = false) {
  * @throws {Error} If SKU already exists (SKU uniqueness is enforced globally).
  */
 function createProduct(data) {
-  const errors = validateProduct(data);
+  const errors = validateProduct(data, false, false);
   if (errors.length > 0) {
     throw new Error(errors.join('; '));
   }
@@ -175,7 +212,7 @@ function createProduct(data) {
   }
 
   const product = {
-   id: uuidv4(),
+    id: uuidv4(),
     name: data.name.trim(),
     sku,
     description: data.description ? data.description.trim() : '',
@@ -197,11 +234,19 @@ function createProduct(data) {
  * Creates multiple products atomically (all-or-nothing).
  * @param {Object[]} productsData - Array of product data objects.
  * @returns {Object[]} Array of created products.
- * @throws {Error} If any product is invalid or any SKU conflicts (no products created).
+ * @throws {BulkValidationError} If any product is invalid or any SKU conflicts (no products created).
  */
 function createProductsBulk(productsData) {
   if (!Array.isArray(productsData) || productsData.length === 0) {
-    throw new Error('products array is required and must not be empty');
+    throw new BulkValidationError('products array is required and must not be empty', [
+      { field: 'products', message: 'products array is required and must not be empty' }
+    ]);
+  }
+
+  if (productsData.length > MAX_BATCH_SIZE) {
+    throw new BulkValidationError(`batch size exceeds maximum of ${MAX_BATCH_SIZE} products`, [
+      { field: 'products', message: `batch size exceeds maximum of ${MAX_BATCH_SIZE} products` }
+    ]);
   }
 
   // Validate all products first
@@ -210,16 +255,18 @@ function createProductsBulk(productsData) {
 
   for (let i = 0; i < productsData.length; i++) {
     const data = productsData[i];
-    const errors = validateProduct(data);
+    const errors = validateProduct(data, false, true); // isBulk = true
     if (errors.length > 0) {
-      allErrors.push(`Product at index ${i}: ${errors.join('; ')}`);
+      errors.forEach(err => {
+        allErrors.push({ index: i, field: 'product', message: err });
+      });
     }
 
     // Check for duplicate SKUs within the batch
     const sku = data.sku?.trim();
     if (sku) {
       if (skusInBatch.has(sku)) {
-        allErrors.push(`Product at index ${i}: duplicate SKU '${sku}' in batch`);
+        allErrors.push({ index: i, field: 'sku', message: `duplicate SKU '${sku}' in batch` });
       } else {
         skusInBatch.add(sku);
       }
@@ -229,12 +276,12 @@ function createProductsBulk(productsData) {
   // Check for SKU conflicts with existing products
   for (const sku of skusInBatch) {
     if (productsBySku.has(sku)) {
-      allErrors.push(`SKU '${sku}' already exists`);
+      allErrors.push({ field: 'sku', message: `SKU '${sku}' already exists` });
     }
   }
 
   if (allErrors.length > 0) {
-    throw new Error(allErrors.join('; '));
+    throw new BulkValidationError('validation failed', allErrors);
   }
 
   // All validations passed - create all products atomically
@@ -520,6 +567,9 @@ export {
   clearAll,
   VALID_CATEGORIES,
   VALID_STATUSES,
+  SKU_FORMAT_REGEX,
+  MAX_BATCH_SIZE,
+  BulkValidationError,
   productsById,
   productsBySku,
   productsByCategory,

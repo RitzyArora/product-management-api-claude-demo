@@ -1,13 +1,21 @@
 import { body, query, param, validationResult } from 'express-validator';
-
-const VALID_CATEGORIES = ['electronics', 'clothing', 'food', 'books', 'other'];
-const VALID_STATUSES = ['active', 'inactive', 'discontinued'];
+import { VALID_CATEGORIES, VALID_STATUSES, MAX_BATCH_SIZE, SKU_FORMAT_REGEX } from '../models/product.js';
 
 function handleValidationErrors(req, res, next) {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
     const messages = errors.array().map(e => e.msg).join('; ');
     return res.status(400).json({ success: false, data: null, error: messages });
+  }
+  next();
+}
+
+function handleBulkValidationErrors(req, res, next) {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    const details = errors.array().map(e => ({ field: e.param, message: e.msg }));
+    const messages = details.map(d => d.message).join('; ');
+    return res.status(422).json({ success: false, data: null, error: messages, details });
   }
   next();
 }
@@ -113,7 +121,13 @@ export const validateFilters = [
 export const validateBulkCreate = [
   body('products')
     .exists().withMessage('products array is required')
-    .isArray({ min: 1 }).withMessage('products must be a non-empty array'),
+    .isArray({ min: 1 }).withMessage('products must be a non-empty array')
+    .custom(value => {
+      if (value.length > MAX_BATCH_SIZE) {
+        throw new Error(`batch size exceeds maximum of ${MAX_BATCH_SIZE} products`);
+      }
+      return true;
+    }),
   body('products.*.name')
     .exists().withMessage('name is required')
     .isString().withMessage('name must be a string')
@@ -123,15 +137,16 @@ export const validateBulkCreate = [
     .exists().withMessage('sku is required')
     .isString().withMessage('sku must be a string')
     .trim()
-    .notEmpty().withMessage('sku cannot be empty'),
+    .notEmpty().withMessage('sku cannot be empty')
+    .matches(SKU_FORMAT_REGEX).withMessage('sku must match format ^[A-Z0-9-]{3,20}$'),
   body('products.*.description')
     .optional()
     .isString().withMessage('description must be a string'),
   body('products.*.category')
-    .optional()
+    .exists().withMessage('category is required')
     .isIn(VALID_CATEGORIES).withMessage(`category must be one of: ${VALID_CATEGORIES.join(', ')}`),
   body('products.*.price')
-    .optional()
+    .exists().withMessage('price is required')
     .isFloat({ gt: 0 }).withMessage('price must be a positive number')
     .custom(value => {
       const num = Number(value);
@@ -142,12 +157,12 @@ export const validateBulkCreate = [
       return true;
     }),
   body('products.*.stock')
-    .optional()
+    .exists().withMessage('stock is required')
     .isInt({ min: 0 }).withMessage('stock must be a non-negative integer'),
   body('products.*.status')
     .optional()
     .isIn(VALID_STATUSES).withMessage(`status must be one of: ${VALID_STATUSES.join(', ')}`),
-  handleValidationErrors
+  handleBulkValidationErrors
 ];
 
 export const validateBulkStatusUpdate = [
