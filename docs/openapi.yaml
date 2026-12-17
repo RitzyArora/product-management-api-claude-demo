@@ -234,7 +234,8 @@ paths:
       description: |
         Creates multiple products in a single request. All products are validated first,
         and if any product is invalid or has a conflicting SKU, the entire batch is
-        rejected and no products are created.
+        rejected and no products are created. Immutable fields (id, archivedAt) cannot
+        be set by the caller.
       operationId: createProductsBulk
       requestBody:
         required: true
@@ -249,14 +250,93 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProductsResponse'
-        '400':
-          description: Validation failed (missing required fields, invalid values, duplicate SKUs in batch)
+        '422':
+          description: Validation failed (batch size exceeds 100, missing required fields, invalid values, duplicate SKUs in batch, or SKU conflicts with existing products). Returns structured error details array.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ErrorResponse'
+                  - type: object
+                    properties:
+                      details:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            field:
+                              type: string
+                              description: Field name that failed validation
+                            message:
+                              type: string
+                              description: Human-readable error message
+        '500':
+          description: Internal server error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        '409':
-          description: SKU conflicts with existing product
+
+  /products/bulk-status:
+    patch:
+      tags: [Products]
+      summary: Update status of multiple products atomically
+      description: |
+        Updates the status of multiple products in a single request. All products are
+        validated first, and if any product is not found or archived, the entire batch
+        is rejected and no products are updated.
+      operationId: updateProductsBulkStatus
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkStatusUpdateRequest'
+      responses:
+        '200':
+          description: Products updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductsResponse'
+        '400':
+          description: Validation failed (ids must be non-empty array of UUIDs, status must be valid enum)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: One or more products not found or archived
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /products/bulk-inactive:
+    delete:
+      tags: [Products]
+      summary: Archive all inactive products
+      description: |
+        Archives all products with status 'inactive' in a single atomic operation.
+        All matching products are soft-deleted by setting their `archivedAt` timestamp.
+        The records are retained but excluded from all queries.
+        Can be restored later via individual restore endpoints.
+      operationId: archiveInactiveProducts
+      responses:
+        '200':
+          description: Inactive products archived successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductsResponse'
+        '404':
+          description: No inactive products found to archive
           content:
             application/json:
               schema:
@@ -322,7 +402,7 @@ components:
     InStockFilter:
       name: inStock
       in: query
-      description: If true, only return products with stock > 0
+      description: If 'true', only return products with stock > 0. If 'false' or omitted, no stock filter is applied.
       schema:
         type: string
         enum: ['true', 'false']
@@ -379,6 +459,7 @@ components:
           type: string
           format: uuid
           description: Unique identifier (v4 UUID)
+          readOnly: true
           example: '550e8400-e29b-41d4-a716-446655440000'
         name:
           type: string
@@ -403,8 +484,8 @@ components:
         price:
           type: number
           format: float
-          description: Product price (positive, max 2 decimal places)
-          minimum: 0.01
+          description: Product price (non-negative, max 2 decimal places; 0 allowed as default)
+          minimum: 0
           multipleOf: 0.01
           example: 299.99
         stock:
@@ -421,11 +502,13 @@ components:
           type: string
           format: date-time
           description: Creation timestamp (ISO 8601)
+          readOnly: true
           example: '2024-01-15T10:30:00.000Z'
         archivedAt:
           type: string
           format: date-time
           description: Archive timestamp; null when product is active
+          readOnly: true
           nullable: true
           example: null
 
@@ -438,18 +521,17 @@ components:
           type: string
           description: Product name (required, non-empty, trimmed)
           minLength: 1
-          maxLength: 255
           example: 'Wireless Headphones'
         sku:
           type: string
-          description: Unique SKU (required, non-empty, trimmed)
-          minLength: 1
-          maxLength: 100
+          description: Unique SKU (required, non-empty, trimmed, format ^[A-Z0-9-]{3,20}$)
+          minLength: 3
+          maxLength: 20
+          pattern: '^[A-Z0-9-]{3,20}$'
           example: 'WH-001'
         description:
           type: string
           description: Product description (trimmed)
-          maxLength: 2000
           example: 'Premium noise-cancelling headphones'
         category:
           type: string
@@ -460,10 +542,7 @@ components:
         price:
           type: number
           format: float
-          description: Product price (positive, max 2 decimal places; validation only when explicitly provided, defaults to 0)
-          minimum: 0.01
-          multipleOf: 0.01
-          default: 0
+          description: Product price (positive, max 2 decimal places; when omitted, defaults to 0 in the model; validation only when explicitly provided)
           example: 299.99
         stock:
           type: integer
@@ -481,23 +560,25 @@ components:
     # Input for PATCH /products/:id (update) - all fields optional
     ProductPatch:
       type: object
+      description: |
+        Partial product update. All fields are optional. Immutable fields (id, createdAt, archivedAt)
+        cannot be modified and will be ignored if provided.
       properties:
         name:
           type: string
           description: New product name (non-empty, trimmed)
           minLength: 1
-          maxLength: 255
           example: 'Updated Product Name'
         sku:
           type: string
-          description: New SKU (must be unique if changed, non-empty, trimmed)
-          minLength: 1
-          maxLength: 100
+          description: New SKU (must be unique if changed, non-empty, trimmed, format ^[A-Z0-9-]{3,20}$)
+          minLength: 3
+          maxLength: 20
+          pattern: '^[A-Z0-9-]{3,20}$'
           example: 'NEW-SKU'
         description:
           type: string
           description: New description (trimmed)
-          maxLength: 2000
           example: 'Updated description'
         category:
           type: string
@@ -507,9 +588,7 @@ components:
         price:
           type: number
           format: float
-          description: New price (positive, max 2 decimal places)
-          minimum: 0.01
-          multipleOf: 0.01
+          description: New price (positive, max 2 decimal places; validation only when explicitly provided)
           example: 199.99
         stock:
           type: integer
@@ -577,6 +656,53 @@ components:
               type: 'null'
               const: null
 
+    # Input for a single product in bulk create (stricter than single create)
+    ProductBulkItem:
+      type: object
+      required: [name, sku, category, price, stock]
+      properties:
+        name:
+          type: string
+          description: Product name (required, non-empty, trimmed)
+          minLength: 1
+          maxLength: 255
+          example: 'Wireless Headphones'
+        sku:
+          type: string
+          description: Unique SKU (required, non-empty, trimmed, format ^[A-Z0-9-]{3,20}$)
+          minLength: 3
+          maxLength: 20
+          pattern: '^[A-Z0-9-]{3,20}$'
+          example: 'WH-001'
+        description:
+          type: string
+          description: Product description (trimmed)
+          maxLength: 2000
+          example: 'Premium noise-cancelling headphones'
+        category:
+          type: string
+          enum: [electronics, clothing, food, books, other]
+          description: Product category (required)
+          example: electronics
+        price:
+          type: number
+          format: float
+          description: Product price (required, positive, max 2 decimal places)
+          minimum: 0.01
+          multipleOf: 0.01
+          example: 299.99
+        stock:
+          type: integer
+          description: Initial stock (required, non-negative integer)
+          minimum: 0
+          example: 50
+        status:
+          type: string
+          enum: [active, inactive, discontinued]
+          description: Product status (defaults to 'active')
+          default: active
+          example: active
+
     # Input for POST /products/bulk (bulk create)
     ProductBulkInput:
       type: object
@@ -584,7 +710,27 @@ components:
       properties:
         products:
           type: array
-          description: Array of products to create (minimum 1)
+          description: Array of products to create (minimum 1, maximum 100)
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ProductBulkItem'
+
+    # Input for PATCH /products/bulk-status (bulk status update)
+    BulkStatusUpdateRequest:
+      type: object
+      required: [ids, status]
+      properties:
+        ids:
+          type: array
+          description: Array of product UUIDs to update (minimum 1)
           minItems: 1
           items:
-            $ref: '#/components/schemas/ProductInput'
+            type: string
+            format: uuid
+          example: ['550e8400-e29b-41d4-a716-446655440000', '550e8400-e29b-41d4-a716-446655440001']
+        status:
+          type: string
+          enum: [active, inactive, discontinued]
+          description: New status to apply to all specified products
+          example: inactive

@@ -128,6 +128,12 @@ export const validateBulkCreate = [
       }
       return true;
     }),
+  body('products.*.id')
+    .optional()
+    .custom(() => { throw new Error('id is not allowed'); }),
+  body('products.*.archivedAt')
+    .optional()
+    .custom(() => { throw new Error('archivedAt is not allowed'); }),
   body('products.*.name')
     .exists().withMessage('name is required')
     .isString().withMessage('name must be a string')
@@ -174,5 +180,9 @@ export const validateBulkStatusUpdate = [
   body('status')
     .exists().withMessage('status is required')
     .isIn(VALID_STATUSES).withMessage(`status must be one of: ${VALID_STATUSES.join(', ')}`),
+  handleValidationErrors
+];
+
+export const validateArchiveInactive = [
   handleValidationErrors
 ];

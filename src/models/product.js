@@ -23,6 +23,21 @@ const SKU_FORMAT_REGEX = /^[A-Z0-9-]{3,20}$/;
 /** Maximum batch size for bulk operations. */
 const MAX_BATCH_SIZE = 100;
 
+/** Mutex for atomic bulk operations (prevents TOCTOU on SKU uniqueness). */
+let bulkOperationLock = Promise.resolve();
+
+async function withBulkLock(fn) {
+  const prev = bulkOperationLock;
+  let release;
+  bulkOperationLock = new Promise(resolve => { release = resolve; });
+  await prev.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
 const productsById = new Map();
 const productsBySku = new Map();
 const productsByCategory = new Map(); // category -> Set of product IDs
@@ -236,77 +251,88 @@ function createProduct(data) {
  * @returns {Object[]} Array of created products.
  * @throws {BulkValidationError} If any product is invalid or any SKU conflicts (no products created).
  */
-function createProductsBulk(productsData) {
-  if (!Array.isArray(productsData) || productsData.length === 0) {
-    throw new BulkValidationError('products array is required and must not be empty', [
-      { field: 'products', message: 'products array is required and must not be empty' }
-    ]);
-  }
-
-  if (productsData.length > MAX_BATCH_SIZE) {
-    throw new BulkValidationError(`batch size exceeds maximum of ${MAX_BATCH_SIZE} products`, [
-      { field: 'products', message: `batch size exceeds maximum of ${MAX_BATCH_SIZE} products` }
-    ]);
-  }
-
-  // Validate all products first
-  const allErrors = [];
-  const skusInBatch = new Set();
-
-  for (let i = 0; i < productsData.length; i++) {
-    const data = productsData[i];
-    const errors = validateProduct(data, false, true); // isBulk = true
-    if (errors.length > 0) {
-      errors.forEach(err => {
-        allErrors.push({ index: i, field: 'product', message: err });
-      });
+async function createProductsBulk(productsData) {
+  return withBulkLock(async () => {
+    if (!Array.isArray(productsData) || productsData.length === 0) {
+      throw new BulkValidationError('products array is required and must not be empty', [
+        { field: 'products', message: 'products array is required and must not be empty' }
+      ]);
     }
 
-    // Check for duplicate SKUs within the batch
-    const sku = data.sku?.trim();
-    if (sku) {
-      if (skusInBatch.has(sku)) {
-        allErrors.push({ index: i, field: 'sku', message: `duplicate SKU '${sku}' in batch` });
-      } else {
-        skusInBatch.add(sku);
+    if (productsData.length > MAX_BATCH_SIZE) {
+      throw new BulkValidationError(`batch size exceeds maximum of ${MAX_BATCH_SIZE} products`, [
+        { field: 'products', message: `batch size exceeds maximum of ${MAX_BATCH_SIZE} products` }
+      ]);
+    }
+
+    // Validate all products first
+    const allErrors = [];
+    const skusInBatch = new Set();
+
+    for (let i = 0; i < productsData.length; i++) {
+      const data = productsData[i];
+
+      // Strip immutable fields to prevent mass assignment
+      if ('id' in data || 'archivedAt' in data) {
+        allErrors.push({ index: i, field: 'product', message: 'id and archivedAt are not allowed in bulk create' });
+      }
+
+      const errors = validateProduct(data, false, true); // isBulk = true
+      if (errors.length > 0) {
+        errors.forEach(err => {
+          allErrors.push({ index: i, field: 'product', message: err });
+        });
+      }
+
+      // Check for duplicate SKUs within the batch
+      const sku = data.sku?.trim();
+      if (sku) {
+        if (skusInBatch.has(sku)) {
+          allErrors.push({ index: i, field: 'sku', message: `duplicate SKU '${sku}' in batch` });
+        } else {
+          skusInBatch.add(sku);
+        }
       }
     }
-  }
 
-  // Check for SKU conflicts with existing products
-  for (const sku of skusInBatch) {
-    if (productsBySku.has(sku)) {
-      allErrors.push({ field: 'sku', message: `SKU '${sku}' already exists` });
+    // Check for SKU conflicts with existing products
+    for (const sku of skusInBatch) {
+      if (productsBySku.has(sku)) {
+        allErrors.push({ field: 'sku', message: `SKU '${sku}' already exists` });
+      }
     }
-  }
 
-  if (allErrors.length > 0) {
-    throw new BulkValidationError('validation failed', allErrors);
-  }
+    if (allErrors.length > 0) {
+      throw new BulkValidationError('validation failed', allErrors);
+    }
 
-  // All validations passed - create all products atomically
-  const createdProducts = [];
-  for (const data of productsData) {
-    const product = {
-      id: uuidv4(),
-      name: data.name.trim(),
-      sku: data.sku.trim(),
-      description: data.description ? data.description.trim() : '',
-      category: data.category || 'other',
-      price: data.price !== undefined ? Number(data.price) : 0,
-      stock: data.stock !== undefined ? Number(data.stock) : 0,
-      status: data.status || 'active',
-      createdAt: new Date(),
-      archivedAt: null
-    };
+    // All validations passed - create all products atomically
+    const createdProducts = [];
+    for (const data of productsData) {
+      // Explicitly strip immutable fields (defense in depth)
+      const { id, archivedAt, ...safeData } = data;
 
-    productsById.set(product.id, product);
-    productsBySku.set(product.sku, product);
-    addToIndexes(product);
-    createdProducts.push(product);
-  }
+      const product = {
+        id: uuidv4(),
+        name: safeData.name.trim(),
+        sku: safeData.sku.trim(),
+        description: safeData.description ? safeData.description.trim() : '',
+        category: safeData.category || 'other',
+        price: safeData.price !== undefined ? Number(safeData.price) : 0,
+        stock: safeData.stock !== undefined ? Number(safeData.stock) : 0,
+        status: safeData.status || 'active',
+        createdAt: new Date(),
+        archivedAt: null
+      };
 
-  return createdProducts;
+      productsById.set(product.id, product);
+      productsBySku.set(product.sku, product);
+      addToIndexes(product);
+      createdProducts.push(product);
+    }
+
+    return createdProducts;
+  });
 }
 
 /**
@@ -489,6 +515,42 @@ function restoreProduct(id) {
 }
 
 /**
+ * Archives all products with a specific status atomically (all-or-nothing).
+ * @param {string} status - Status to filter products by (must be in VALID_STATUSES).
+ * @returns {Object[]} Array of archived products.
+ * @throws {Error} If status is invalid or no products with that status exist.
+ * @note This is a soft delete — products are archived (archivedAt set) and excluded from queries.
+ */
+function archiveProductsByStatus(status) {
+  if (!VALID_STATUSES.includes(status)) {
+    throw new Error(`status must be one of: ${VALID_STATUSES.join(', ')}`);
+  }
+
+  // Find all non-archived products with the given status
+  const productsToArchive = [];
+  for (const product of productsById.values()) {
+    if (product.status === status && product.archivedAt === null) {
+      productsToArchive.push(product);
+    }
+  }
+
+  if (productsToArchive.length === 0) {
+    throw new Error(`No products with status '${status}' found to archive`);
+  }
+
+  // Archive all products atomically
+  const archivedProducts = [];
+  for (const product of productsToArchive) {
+    product.archivedAt = new Date();
+    productsById.set(product.id, product);
+    removeFromIndexes(product);
+    archivedProducts.push(product);
+  }
+
+  return archivedProducts;
+}
+
+/**
  * Updates the status of multiple products atomically (all-or-nothing).
  * @param {string[]} ids - Array of product UUIDs to update.
  * @param {string} status - New status (must be in VALID_STATUSES).
@@ -562,6 +624,7 @@ export {
   findBySku,
   updateProduct,
   updateProductsBulkStatus,
+  archiveProductsByStatus,
   deleteProduct,
   restoreProduct,
   clearAll,
